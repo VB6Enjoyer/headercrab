@@ -1,0 +1,21 @@
+{
+  "name": "claude-project-template",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Template repository with Conventional Commits, Keep a Changelog and PR conventions for Claude Code.",
+  "scripts": {
+    "lint:commits": "commitlint --from origin/main --to HEAD --verbose",
+    "prepare": "husky"
+  },
+  "keywords": [],
+  "license": "UNLICENSED",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "@commitlint/cli": "^21.2.4",
+    "@commitlint/config-conventional": "^21.2.4",
+    "husky": "^9.1.7"
+  }
+}
