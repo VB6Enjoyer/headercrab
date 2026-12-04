@@ -3,6 +3,8 @@
 use eframe::egui::{self, Color32, CornerRadius, Id, RichText, Sense, Stroke, Vec2};
 use headercrab_core::{ListSummary, Shared};
 
+use crate::suggest::Vocabulary;
+
 /// Five clickable stars. Clicking the current rating clears it.
 /// Returns the new rating if the user clicked.
 pub fn stars(ui: &mut egui::Ui, rating: &Shared<u8>) -> Option<u8> {
@@ -43,9 +45,16 @@ pub enum ListEdit {
     Reorder(Vec<String>),
 }
 
+/// The id of a chip list's text box, so other code can focus it.
+pub fn input_id(id: Id) -> Id {
+    id.with("input")
+}
+
 /// A list of chips with a text box to add more. `partial` entries (on some
 /// selected files but not all) are drawn faded, with a "+" to add them to
-/// every selected file.
+/// every selected file. Typing offers matching names from `vocab`; with the
+/// box empty, up to `suggest_count` frequently used names are offered below.
+#[allow(clippy::too_many_arguments)]
 pub fn chip_list(
     ui: &mut egui::Ui,
     id: Id,
@@ -53,36 +62,32 @@ pub fn chip_list(
     input: &mut String,
     hint: &str,
     allow_reorder: bool,
+    vocab: &Vocabulary,
+    suggest_count: usize,
 ) -> Option<ListEdit> {
     let mut edit = None;
     let accent = ui.visuals().selection.bg_fill;
+    let has = |items: &[String], name: &str| items.iter().any(|i| same_name(i, name));
+    let on_all = |name: &str| has(&list.common, name);
+    let listed = |name: &str| has(&list.common, name) || has(&list.partial, name);
 
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
         for (index, item) in list.common.iter().enumerate() {
             let fill = accent.gamma_multiply(0.35);
-            let draw = |ui: &mut egui::Ui| chip(ui, item, fill, Stroke::NONE, false);
-            let click = if allow_reorder {
-                let inner = ui.dnd_drag_source(id.with(("chip", index)), index, draw);
-                if let Some(from) = inner.response.dnd_release_payload::<usize>() {
-                    if *from != index {
-                        let mut order = list.common.clone();
-                        let moved = order.remove(*from);
-                        order.insert(index, moved);
-                        edit = Some(ListEdit::Reorder(order));
-                    }
-                }
-                inner.inner
-            } else {
-                draw(ui)
-            };
+            let (click, response) = chip(ui, item, fill, Stroke::NONE, false, allow_reorder);
             if click == ChipClick::Remove {
                 edit = Some(ListEdit::Remove(item.clone()));
+            }
+            if allow_reorder {
+                if let Some(order) = reorder_by_drag(ui, &response, index, item, &list.common) {
+                    edit = Some(ListEdit::Reorder(order));
+                }
             }
         }
         for item in &list.partial {
             let stroke = Stroke::new(1.0, ui.visuals().weak_text_color());
-            match chip(ui, item, Color32::TRANSPARENT, stroke, true) {
+            match chip(ui, item, Color32::TRANSPARENT, stroke, true, false).0 {
                 ChipClick::Remove => edit = Some(ListEdit::Remove(item.clone())),
                 ChipClick::Add => edit = Some(ListEdit::Add(vec![item.clone()])),
                 ChipClick::None => {}
@@ -90,21 +95,50 @@ pub fn chip_list(
         }
     });
 
-    let response = ui.add(
-        egui::TextEdit::singleline(input)
-            .id(id.with("input"))
-            .hint_text(hint)
-            .desired_width(f32::INFINITY),
-    );
-    // Enter or a comma adds what was typed; the box keeps focus for the next one.
+    // Typing shows matching names in a popup: Up/Down to pick one, Enter or
+    // Tab to add it. The first entry is always what was typed, so Enter
+    // without picking adds exactly that.
+    let output = egui::CompletionPopup::new(input_id(id))
+        .word_boundary(|c| c == ',' || c == ';')
+        .align(egui::RectAlign::BOTTOM_START)
+        .show(
+            ui,
+            egui::TextEdit::singleline(input)
+                .hint_text(hint)
+                .desired_width(f32::INFINITY),
+            |query| {
+                let typed = query.word.trim();
+                if typed.is_empty() {
+                    return Vec::new();
+                }
+                let first = vocab.known(typed).unwrap_or(typed).to_string();
+                let others: Vec<String> =
+                    vocab.matches(typed, |name| on_all(name) || same_name(name, &first), 8);
+                if others.is_empty() {
+                    return Vec::new();
+                }
+                let typed_entry = if vocab.known(typed).is_some() {
+                    egui::Suggestion::new(first)
+                } else {
+                    egui::Suggestion::new(first).description("new")
+                };
+                std::iter::once(typed_entry)
+                    .chain(others.into_iter().map(egui::Suggestion::new))
+                    .collect()
+            },
+        );
+    let response = output.text_edit.response.response;
+
+    // Enter, Tab on a suggestion, or a comma adds what's in the box; it keeps
+    // focus for the next one.
     let typed_comma = input.contains(',') || input.contains(';');
     let pressed_enter = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-    if typed_comma || pressed_enter {
+    if output.accepted.is_some() || typed_comma || pressed_enter {
         let items: Vec<String> = input
             .split([',', ';'])
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .map(str::to_string)
+            .map(|s| vocab.known(s).unwrap_or(s).to_string())
             .collect();
         input.clear();
         if !items.is_empty() {
@@ -119,7 +153,66 @@ pub fn chip_list(
             edit = Some(ListEdit::Remove(last.clone()));
         }
     }
+
+    if input.is_empty() && suggest_count > 0 {
+        let frequent = vocab.top(listed, suggest_count);
+        if !frequent.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
+                ui.label(RichText::new("Suggested:").weak().small());
+                for name in frequent {
+                    let button = ui
+                        .small_button(format!("+ {name}"))
+                        .on_hover_text("Add to the selected files");
+                    if button.clicked() {
+                        edit = Some(ListEdit::Add(vec![name]));
+                    }
+                }
+            });
+        }
+    }
     edit
+}
+
+/// A one-line text box that offers values from `vocab` as you type (e.g.
+/// series names for Subject). Returns true if the text changed.
+pub fn completing_text(
+    ui: &mut egui::Ui,
+    id: Id,
+    text: &mut String,
+    hint: &str,
+    vocab: &Vocabulary,
+) -> bool {
+    let output = egui::CompletionPopup::new(id)
+        .word_boundary(|_| false)
+        .align(egui::RectAlign::BOTTOM_START)
+        .show(
+            ui,
+            egui::TextEdit::singleline(text)
+                .hint_text(hint)
+                .desired_width(f32::INFINITY),
+            |query| {
+                let typed = query.text.trim();
+                if typed.is_empty() {
+                    return Vec::new();
+                }
+                let first = vocab.known(typed).unwrap_or(typed).to_string();
+                let others = vocab.matches(typed, |name| same_name(name, &first), 8);
+                // Nothing to offer beyond what's already typed.
+                if others.is_empty() {
+                    return Vec::new();
+                }
+                std::iter::once(egui::Suggestion::new(first))
+                    .chain(others.into_iter().map(egui::Suggestion::new))
+                    .collect()
+            },
+        );
+    output.text_edit.response.response.changed() || output.accepted.is_some()
+}
+
+/// Tags and authors are compared ignoring case, as Windows search does.
+fn same_name(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
 }
 
 #[derive(PartialEq, Eq)]
@@ -131,8 +224,16 @@ enum ChipClick {
 
 /// Draws one chip as a single widget of known size, so a row of them wraps
 /// instead of widening the panel. `partial` chips are faded and get a "+"
-/// (add to every selected file) besides the "×".
-fn chip(ui: &mut egui::Ui, text: &str, fill: Color32, stroke: Stroke, partial: bool) -> ChipClick {
+/// (add to every selected file) besides the "×". `draggable` chips can be
+/// dragged to reorder them.
+fn chip(
+    ui: &mut egui::Ui,
+    text: &str,
+    fill: Color32,
+    stroke: Stroke,
+    partial: bool,
+    draggable: bool,
+) -> (ChipClick, egui::Response) {
     let font = egui::TextStyle::Body.resolve(ui.style());
     let text_color = if partial {
         ui.visuals().weak_text_color()
@@ -152,7 +253,12 @@ fn chip(ui: &mut egui::Ui, text: &str, fill: Color32, stroke: Stroke, partial: b
         pad.x * 2.0 + label.size().x + gap + icon_w,
         pad.y * 2.0 + label.size().y,
     );
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let sense = if draggable {
+        Sense::click_and_drag()
+    } else {
+        Sense::click()
+    };
+    let (rect, response) = ui.allocate_exact_size(size, sense);
 
     let mut x = rect.left() + pad.x;
     let y = rect.center().y;
@@ -212,17 +318,65 @@ fn chip(ui: &mut egui::Ui, text: &str, fill: Color32, stroke: Stroke, partial: b
             .on_hover_cursor(egui::CursorIcon::PointingHand)
     } else if partial {
         response.on_hover_text("On some of the selected files, not all")
+    } else if draggable {
+        response.on_hover_cursor(egui::CursorIcon::Grab)
     } else {
         response
     };
 
-    if response.clicked() {
-        if over_cross {
-            return ChipClick::Remove;
-        }
-        if over_plus {
-            return ChipClick::Add;
+    let click = match (response.clicked(), over_cross, over_plus) {
+        (true, true, _) => ChipClick::Remove,
+        (true, _, true) => ChipClick::Add,
+        _ => ChipClick::None,
+    };
+    (click, response)
+}
+
+/// Drag-to-reorder for one chip: shows the dragged name under the pointer
+/// and a bar where it would land, and returns the new order when dropped.
+fn reorder_by_drag(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    index: usize,
+    item: &str,
+    items: &[String],
+) -> Option<Vec<String>> {
+    if response.dragged() {
+        response.dnd_set_drag_payload(index);
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        if let Some(pos) = ui.ctx().pointer_interact_pos() {
+            let layer = egui::LayerId::new(egui::Order::Tooltip, response.id);
+            let painter = ui.ctx().layer_painter(layer);
+            let galley = painter.layout_no_wrap(
+                item.to_string(),
+                egui::TextStyle::Body.resolve(ui.style()),
+                ui.visuals().strong_text_color(),
+            );
+            let rect =
+                egui::Rect::from_center_size(pos, galley.size()).expand2(Vec2::new(6.0, 2.0));
+            painter.rect_filled(rect, CornerRadius::same(6), ui.visuals().selection.bg_fill);
+            painter.galley(rect.min + Vec2::new(6.0, 2.0), galley, Color32::WHITE);
         }
     }
-    ChipClick::None
+    let from = *response.dnd_hover_payload::<usize>()?;
+    if from == index {
+        return None;
+    }
+    // Dropping on a chip puts the dragged one in its place: before it when
+    // moving left, after it when moving right.
+    let x = if from > index {
+        response.rect.left() - 2.0
+    } else {
+        response.rect.right() + 2.0
+    };
+    ui.painter().vline(
+        x,
+        response.rect.y_range(),
+        Stroke::new(2.0, ui.visuals().selection.stroke.color),
+    );
+    response.dnd_release_payload::<usize>()?;
+    let mut order = items.to_vec();
+    let moved = order.remove(from);
+    order.insert(index, moved);
+    Some(order)
 }

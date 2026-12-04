@@ -28,6 +28,31 @@ With several files selected, the editor shows what they have in common. Fields t
 
 Changed files get a dot in the list. **Save** (Ctrl+S) writes them all; **Discard changes** throws away the edits for the selected files. If you close the app or open another folder with unsaved changes, it asks first. Under **Settings** you can put the preview on the other side and keep each file's "Date modified" when saving.
 
+### Suggestions
+
+As you type a tag, author or subject, matching names already used in the folder (or added by you before) pop up below the box. Use ↓/↑ to pick one and Enter or Tab to add it; Enter without picking adds exactly what you typed. With the box empty, a **Suggested** row offers the tags and authors you use most, one click each. HeaderCrab remembers the names you add between sessions, so they're offered in other folders too.
+
+### Undo, copy and paste
+
+Every edit can be undone with Ctrl+Z and redone with Ctrl+Y, including edits to several files at once and after saving (undoing then marks the file as changed again). The **Edit** menu, also on right-click in the file list, says what will be undone.
+
+Ctrl+C copies every field of the file in the preview. Ctrl+V pastes them onto the selected files, replacing what they had; Ctrl+Shift+V only adds the copied tags, keeping each file's own.
+
+### Keyboard shortcuts
+
+| Keys | Action |
+|---|---|
+| Ctrl+O | Open a folder |
+| Ctrl+S | Save every changed file |
+| Ctrl+Z / Ctrl+Y | Undo / redo |
+| Ctrl+C, Ctrl+V, Ctrl+Shift+V | Copy metadata, paste it, add the copied tags |
+| ↑ ↓, Page Up/Down, Home/End | Move through the list (with Shift: extend the selection) |
+| Alt+↑ / Alt+↓ | Previous / next file, also while typing (the cursor stays in the same field) |
+| 0–5 | Set the rating (0 clears it); Alt+0–5 also works while typing |
+| F2 | Jump to Title |
+| Ctrl+T | Jump to the tag box |
+| Esc | Leave the text box |
+
 ## Command-line usage
 
 ```powershell

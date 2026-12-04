@@ -9,12 +9,15 @@ use eframe::egui::{
     self, Align, Align2, Color32, FontId, Id, Key, Layout, Modifiers, RichText, Sense,
     TextureHandle, TextureOptions, Vec2, ViewportCommand,
 };
-use headercrab_core::{MediaKind, Metadata, MetadataPatch, Shared, Summary, WriteOptions};
+use headercrab_core::{Field, MediaKind, Metadata, MetadataPatch, Shared, Summary, WriteOptions};
+
+use crate::history::{Change, History};
 
 use crate::images::ImageLoader;
 use crate::platform;
 use crate::preview::PreviewView;
 use crate::scan::{self, FileEntry};
+use crate::suggest::Vocabulary;
 use crate::widgets::{self, ListEdit};
 use crate::worker::{MetadataWorker, Response};
 
@@ -23,6 +26,15 @@ const PRELOAD_AROUND: usize = 2;
 const KEEP_AROUND: usize = 4;
 const ROW_HEIGHT: f32 = 22.0;
 const STATUS_TIMEOUT: Duration = Duration::from_secs(6);
+/// Keys 0-5 set the rating (with Alt, also while typing).
+const RATING_KEYS: [Key; 6] = [
+    Key::Num0,
+    Key::Num1,
+    Key::Num2,
+    Key::Num3,
+    Key::Num4,
+    Key::Num5,
+];
 
 enum Source {
     Nothing,
@@ -69,6 +81,13 @@ struct Settings {
     last_folder: Option<PathBuf>,
 }
 
+/// Metadata copied with Ctrl+C, to paste onto other files.
+struct Copied {
+    /// The file it came from, for messages.
+    from: String,
+    metadata: Metadata,
+}
+
 struct Status {
     text: String,
     error: bool,
@@ -110,6 +129,14 @@ pub struct HeaderCrabApp {
 
     editor: EditorBuffers,
     editor_for: Vec<PathBuf>,
+
+    history: History,
+    clipboard: Option<Copied>,
+    tag_vocab: Vocabulary,
+    author_vocab: Vocabulary,
+    subject_vocab: Vocabulary,
+    /// The folder's tags or authors changed; recount them for suggestions.
+    vocab_dirty: bool,
 
     status: Option<Status>,
     pending: Option<Pending>,
@@ -157,6 +184,12 @@ impl HeaderCrabApp {
             preview_focus: None,
             editor: EditorBuffers::default(),
             editor_for: Vec::new(),
+            history: History::default(),
+            clipboard: None,
+            tag_vocab: Vocabulary::from_storage(&get("tag_history").unwrap_or_default()),
+            author_vocab: Vocabulary::from_storage(&get("author_history").unwrap_or_default()),
+            subject_vocab: Vocabulary::from_storage(&get("subject_history").unwrap_or_default()),
+            vocab_dirty: false,
             status: None,
             pending: None,
             after_save: None,
@@ -220,6 +253,8 @@ impl HeaderCrabApp {
         self.preview_focus = None;
         self.editor_for.clear();
         self.selected.clear();
+        self.history.clear();
+        self.vocab_dirty = true;
         self.anchor = None;
         self.focus = None;
         self.title_dirty = true;
@@ -359,23 +394,201 @@ impl HeaderCrabApp {
         !self.drafts.is_empty() || !self.saving.is_empty()
     }
 
-    /// Applies an edit to every selected file.
+    /// Applies an edit to every selected file, as one undo step.
     fn apply(&mut self, patch: &MetadataPatch) {
-        for path in self.selected_paths() {
-            let Some(saved) = self.saved.get(&path) else {
+        self.apply_as(patch, describe(patch));
+    }
+
+    fn apply_as(&mut self, patch: &MetadataPatch, label: String) {
+        let paths = self.selected_paths();
+        let mut changes = Vec::new();
+        for path in &paths {
+            let Some(before) = self.current(path).cloned() else {
                 continue;
             };
-            let mut draft = self.drafts.get(&path).unwrap_or(saved).clone();
-            if let Err(err) = draft.apply(patch) {
+            let mut after = before.clone();
+            if let Err(err) = after.apply(patch) {
                 self.set_status(err.to_string(), true);
-                return;
+                break;
             }
-            if &draft == saved {
-                self.drafts.remove(&path);
-            } else {
-                self.drafts.insert(path, draft);
+            if after != before {
+                self.set_current(path, after.clone());
+                changes.push(Change {
+                    path: path.clone(),
+                    before,
+                    after,
+                });
             }
         }
+        if changes.is_empty() {
+            return;
+        }
+        for tag in &patch.add_tags {
+            self.tag_vocab.record_use(tag);
+        }
+        for author in &patch.add_authors {
+            self.author_vocab.record_use(author);
+        }
+        self.history
+            .record(label, changes, typing_field(patch).map(|f| (f, paths)));
+        self.metadata_changed();
+    }
+
+    /// Sets a file's metadata as edited, or clears the edit if it matches
+    /// what's on disk.
+    fn set_current(&mut self, path: &Path, metadata: Metadata) {
+        if self.saved.get(path) == Some(&metadata) {
+            self.drafts.remove(path);
+        } else {
+            self.drafts.insert(path.to_path_buf(), metadata);
+        }
+    }
+
+    /// Call after metadata changed outside the editor's own text boxes.
+    fn metadata_changed(&mut self) {
+        self.vocab_dirty = true;
+        if !self.filter.trim().is_empty() {
+            self.rebuild_view();
+        }
+    }
+
+    fn undo(&mut self, redo: bool) {
+        let step = if redo {
+            self.history.redo()
+        } else {
+            self.history.undo()
+        };
+        let Some(step) = step else {
+            self.set_status(
+                format!("Nothing to {}.", if redo { "redo" } else { "undo" }),
+                false,
+            );
+            return;
+        };
+        let label = step.label.clone();
+        let restore: Vec<(PathBuf, Metadata)> = step
+            .changes
+            .iter()
+            .map(|c| {
+                let m = if redo { &c.after } else { &c.before };
+                (c.path.clone(), m.clone())
+            })
+            .collect();
+        let count = restore.len();
+        let touched: BTreeSet<usize> = self
+            .view
+            .iter()
+            .copied()
+            .filter(|&i| restore.iter().any(|(p, _)| *p == self.files[i].path))
+            .collect();
+        for (path, metadata) in restore {
+            if self.known.contains(&path) {
+                self.set_current(&path, metadata);
+            }
+        }
+        // Show the files the undo touched.
+        if !touched.is_empty() && !touched.is_subset(&self.selected) {
+            self.selected = touched;
+            self.focus = self.selected.iter().next().copied();
+            self.anchor = self.focus;
+            self.scroll_to_focus = true;
+        }
+        self.editor_for.clear();
+        self.metadata_changed();
+        self.set_status(
+            format!(
+                "{}: {label}{}",
+                if redo { "Redone" } else { "Undone" },
+                if count > 1 {
+                    format!(" ({count} files)")
+                } else {
+                    String::new()
+                }
+            ),
+            false,
+        );
+    }
+
+    /// The file whose metadata Copy takes: the one in the preview, if it's
+    /// selected, otherwise the first selected.
+    fn copy_source(&self) -> Option<usize> {
+        self.focus
+            .filter(|f| self.selected.contains(f))
+            .or_else(|| self.selected.iter().next().copied())
+    }
+
+    fn copy_metadata(&mut self, ctx: &egui::Context) {
+        let Some(index) = self.copy_source() else {
+            return;
+        };
+        let file = &self.files[index];
+        let Some(metadata) = self.current(&file.path).cloned() else {
+            self.set_status("That file's metadata is still being read.".into(), true);
+            return;
+        };
+        ctx.copy_text(metadata_as_text(&metadata));
+        let from = file.label.clone();
+        self.set_status(format!("Copied the metadata of {from}."), false);
+        self.clipboard = Some(Copied { from, metadata });
+    }
+
+    /// Pastes every field (`tags_only` false) or adds the copied tags.
+    fn paste_metadata(&mut self, tags_only: bool) {
+        let Some(copied) = &self.clipboard else {
+            self.set_status("Copy a file's metadata first (Ctrl+C).".into(), false);
+            return;
+        };
+        if self.selected.is_empty() {
+            return;
+        }
+        let (patch, label) = if tags_only {
+            (
+                MetadataPatch {
+                    add_tags: copied.metadata.tags.clone(),
+                    ..Default::default()
+                },
+                format!("Paste tags of {}", copied.from),
+            )
+        } else {
+            (
+                MetadataPatch::from_metadata(&copied.metadata),
+                format!("Paste metadata of {}", copied.from),
+            )
+        };
+        let count = self.selected.len();
+        let done = if tags_only {
+            "Added the copied tags to"
+        } else {
+            "Pasted onto"
+        };
+        self.apply_as(&patch, label);
+        self.editor_for.clear();
+        if !self.status.as_ref().is_some_and(|s| s.error) {
+            self.set_status(format!("{done} {count} file{}.", plural(count)), false);
+        }
+    }
+
+    /// Recounts the tags and authors used in the open folder, for suggestions.
+    fn update_vocabulary(&mut self) {
+        if !self.vocab_dirty {
+            return;
+        }
+        self.vocab_dirty = false;
+        let (drafts, saved) = (&self.drafts, &self.saved);
+        let metas: Vec<&Metadata> = self
+            .files
+            .iter()
+            .filter_map(|f| drafts.get(&f.path).or_else(|| saved.get(&f.path)))
+            .collect();
+        self.tag_vocab
+            .set_folder(metas.iter().flat_map(|m| m.tags.iter().map(String::as_str)));
+        self.author_vocab.set_folder(
+            metas
+                .iter()
+                .flat_map(|m| m.authors.iter().map(String::as_str)),
+        );
+        self.subject_vocab
+            .set_folder(metas.iter().filter_map(|m| m.subject.as_deref()));
     }
 
     fn save_all(&mut self) {
@@ -397,6 +610,12 @@ impl HeaderCrabApp {
             if fields.is_empty() {
                 continue;
             }
+            // Remember subjects (series names) for suggestions in other folders.
+            if fields.contains(&Field::Subject) {
+                if let Some(subject) = &draft.subject {
+                    self.subject_vocab.record_use(subject);
+                }
+            }
             self.meta
                 .write(path.clone(), draft.clone(), fields, options);
             self.saving.insert(path.clone());
@@ -408,10 +627,20 @@ impl HeaderCrabApp {
     }
 
     fn discard_selected(&mut self) {
+        let mut changes = Vec::new();
         for path in self.selected_paths() {
-            self.drafts.remove(&path);
+            if let (Some(before), Some(after)) = (self.drafts.remove(&path), self.saved.get(&path))
+            {
+                changes.push(Change {
+                    path,
+                    before,
+                    after: after.clone(),
+                });
+            }
         }
+        self.history.record("Discard changes".into(), changes, None);
         self.editor_for.clear();
+        self.metadata_changed();
     }
 
     fn process_responses(&mut self, ctx: &egui::Context) {
@@ -425,6 +654,7 @@ impl HeaderCrabApp {
                     match result {
                         Ok(metadata) => {
                             self.saved.insert(path, metadata);
+                            self.vocab_dirty = true;
                         }
                         Err(err) => {
                             self.load_errors.insert(path, err);
@@ -584,7 +814,54 @@ impl HeaderCrabApp {
             self.pick_folder();
         }
 
-        let typing = ctx.memory(|m| m.focused().is_some());
+        let focused = ctx.memory(|m| m.focused());
+        let typing = focused.is_some();
+
+        // Undo/redo belong to the text box while it has text to undo; in an
+        // empty tag or author box (right after adding one) they undo edits.
+        let empty_list_box = focused.is_some_and(|id| {
+            (id == widgets::input_id(tags_id()) && self.editor.tag_input.is_empty())
+                || (id == widgets::input_id(authors_id()) && self.editor.author_input.is_empty())
+        });
+        if !typing || empty_list_box {
+            let redo = ctx.input_mut(|i| {
+                i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z)
+                    || i.consume_key(Modifiers::COMMAND, Key::Y)
+            });
+            if redo {
+                self.undo(true);
+            } else if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z)) {
+                self.undo(false);
+            }
+        }
+
+        // These work even while typing, so you can tag file after file
+        // without reaching for the mouse.
+        if ctx.input_mut(|i| i.consume_key(Modifiers::ALT, Key::ArrowDown)) {
+            self.move_focus(1, false);
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::ALT, Key::ArrowUp)) {
+            self.move_focus(-1, false);
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F2)) {
+            ctx.memory_mut(|m| m.request_focus(title_id()));
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::T)) {
+            ctx.memory_mut(|m| m.request_focus(widgets::input_id(tags_id())));
+        }
+        for (stars, key) in RATING_KEYS.into_iter().enumerate() {
+            let pressed = ctx.input_mut(|i| {
+                i.consume_key(Modifiers::ALT, key)
+                    || (!typing && i.consume_key(Modifiers::NONE, key))
+            });
+            if pressed {
+                self.apply(&MetadataPatch {
+                    rating: Some(stars as u8),
+                    ..Default::default()
+                });
+            }
+        }
+
         if typing {
             if ctx.input(|i| i.key_pressed(Key::Escape)) {
                 ctx.memory_mut(|m| {
@@ -618,6 +895,89 @@ impl HeaderCrabApp {
         if select_all {
             self.selected = self.view.iter().copied().collect();
         }
+
+        // Ctrl+C and Ctrl+V arrive as clipboard events, not key presses.
+        let (copy, paste) = ctx.input(|i| {
+            (
+                i.events.iter().any(|e| matches!(e, egui::Event::Copy)),
+                i.events.iter().any(|e| matches!(e, egui::Event::Paste(_))),
+            )
+        });
+        if copy {
+            self.copy_metadata(ctx);
+        }
+        if paste {
+            self.paste_metadata(false);
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::V)) {
+            self.paste_metadata(true);
+        }
+    }
+
+    /// Undo, redo, copy and paste, for the Edit menu and the file list's
+    /// right-click menu.
+    fn edit_menu_items(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let undo_label = match self.history.next_undo() {
+            Some(label) => format!("Undo {label}"),
+            None => "Undo".into(),
+        };
+        let undo = egui::Button::new(undo_label).shortcut_text("Ctrl+Z");
+        if ui
+            .add_enabled(self.history.next_undo().is_some(), undo)
+            .clicked()
+        {
+            self.undo(false);
+        }
+        let redo_label = match self.history.next_redo() {
+            Some(label) => format!("Redo {label}"),
+            None => "Redo".into(),
+        };
+        let redo = egui::Button::new(redo_label).shortcut_text("Ctrl+Y");
+        if ui
+            .add_enabled(self.history.next_redo().is_some(), redo)
+            .clicked()
+        {
+            self.undo(true);
+        }
+        ui.separator();
+
+        let can_copy = self
+            .copy_source()
+            .is_some_and(|i| self.current(&self.files[i].path).is_some());
+        let copy = egui::Button::new("Copy metadata").shortcut_text("Ctrl+C");
+        if ui
+            .add_enabled(can_copy, copy)
+            .on_hover_text("Copies every field of the file in the preview")
+            .clicked()
+        {
+            self.copy_metadata(&ctx);
+        }
+        let can_paste = self.clipboard.is_some() && !self.selected.is_empty();
+        let from = self
+            .clipboard
+            .as_ref()
+            .map_or(String::new(), |c| format!(" from {}", c.from));
+        let paste = egui::Button::new("Paste metadata").shortcut_text("Ctrl+V");
+        if ui
+            .add_enabled(can_paste, paste)
+            .on_hover_text(format!(
+                "Replaces every field of the selected files with the copied ones{from}"
+            ))
+            .clicked()
+        {
+            self.paste_metadata(false);
+        }
+        let paste_tags = egui::Button::new("Add copied tags").shortcut_text("Ctrl+Shift+V");
+        if ui
+            .add_enabled(can_paste, paste_tags)
+            .on_hover_text(format!(
+                "Adds the copied tags{from} to the selected files, keeping their own"
+            ))
+            .clicked()
+        {
+            self.paste_metadata(true);
+        }
     }
 
     // ----- UI -----
@@ -642,6 +1002,7 @@ impl HeaderCrabApp {
             if filter.changed() {
                 self.rebuild_view();
             }
+            ui.menu_button("Edit", |ui| self.edit_menu_items(ui));
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.menu_button("Settings", |ui| {
@@ -747,6 +1108,7 @@ impl HeaderCrabApp {
         }
 
         let mut clicked: Option<(usize, Modifiers)> = None;
+        let mut rows_shown: Vec<(usize, egui::Response)> = Vec::new();
         // Also take the modifiers carried by this frame's click events: a quick
         // Shift+click can press and release Shift within a single frame.
         let modifiers = ui.input(|i| {
@@ -835,6 +1197,7 @@ impl HeaderCrabApp {
                 if response.clicked() {
                     clicked = Some((index, modifiers));
                 }
+                rows_shown.push((index, response));
             }
             rows
         });
@@ -846,6 +1209,15 @@ impl HeaderCrabApp {
                 }
             });
             self.click_row(index, modifiers);
+        }
+
+        // Right-click a row: select it (unless it's already part of the
+        // selection) and offer undo, copy and paste.
+        for (index, response) in rows_shown {
+            if response.secondary_clicked() && !self.selected.contains(&index) {
+                self.select_only(index);
+            }
+            response.context_menu(|ui| self.edit_menu_items(ui));
         }
     }
 
@@ -896,6 +1268,14 @@ impl HeaderCrabApp {
 
         if self.editor_for != paths {
             self.editor_for = paths.clone();
+            // Each text box keeps its own undo history; it belonged to the
+            // previous files, so drop it.
+            for id in [title_id(), subject_id(), comment_id()] {
+                if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), id) {
+                    state.clear_undoer();
+                    state.store(ui.ctx(), id);
+                }
+            }
             let text = |v: &Shared<Option<String>>| v.same().cloned().flatten().unwrap_or_default();
             self.editor = EditorBuffers {
                 title: text(&summary.title),
@@ -922,6 +1302,7 @@ impl HeaderCrabApp {
                 field_label(ui, "Title");
                 let response = ui.add(
                     egui::TextEdit::singleline(&mut self.editor.title)
+                        .id(title_id())
                         .hint_text(hint(&summary.title))
                         .desired_width(f32::INFINITY),
                 );
@@ -937,11 +1318,13 @@ impl HeaderCrabApp {
                 field_label(ui, "Tags");
                 match widgets::chip_list(
                     ui,
-                    Id::unique("tags"),
+                    tags_id(),
                     &summary.tags,
                     &mut self.editor.tag_input,
                     "Add a tag and press Enter",
                     single,
+                    &self.tag_vocab,
+                    8,
                 ) {
                     Some(ListEdit::Add(items)) => patch.add_tags = items,
                     Some(ListEdit::Remove(item)) => patch.remove_tags = vec![item],
@@ -955,11 +1338,13 @@ impl HeaderCrabApp {
                 field_label(ui, "Authors");
                 match widgets::chip_list(
                     ui,
-                    Id::unique("authors"),
+                    authors_id(),
                     &summary.authors,
                     &mut self.editor.author_input,
                     "Add an author and press Enter",
                     single,
+                    &self.author_vocab,
+                    4,
                 ) {
                     Some(ListEdit::Add(items)) => patch.add_authors = items,
                     Some(ListEdit::Remove(item)) => patch.remove_authors = vec![item],
@@ -968,18 +1353,20 @@ impl HeaderCrabApp {
                 }
 
                 field_label(ui, "Subject");
-                let response = ui.add(
-                    egui::TextEdit::singleline(&mut self.editor.subject)
-                        .hint_text(hint(&summary.subject))
-                        .desired_width(f32::INFINITY),
-                );
-                if response.changed() {
+                if widgets::completing_text(
+                    ui,
+                    subject_id(),
+                    &mut self.editor.subject,
+                    hint(&summary.subject),
+                    &self.subject_vocab,
+                ) {
                     patch.subject = Some(self.editor.subject.clone());
                 }
 
                 field_label(ui, "Comments");
                 let response = ui.add(
                     egui::TextEdit::multiline(&mut self.editor.comment)
+                        .id(comment_id())
                         .hint_text(hint(&summary.comment))
                         .desired_rows(5)
                         .desired_width(f32::INFINITY),
@@ -1164,6 +1551,7 @@ impl eframe::App for HeaderCrabApp {
         self.process_responses(&ctx);
         self.handle_input(&ctx);
         self.update_previews();
+        self.update_vocabulary();
         self.update_title(&ctx);
 
         egui::Panel::top("toolbar").show(ui, |ui| {
@@ -1197,15 +1585,130 @@ impl eframe::App for HeaderCrabApp {
         storage.set_string("preview_left", flag(self.settings.preview_left));
         storage.set_string("keep_date", flag(self.settings.keep_date));
         storage.set_string("recursive", flag(self.settings.recursive));
+        storage.set_string("tag_history", self.tag_vocab.to_storage());
+        storage.set_string("author_history", self.author_vocab.to_storage());
+        storage.set_string("subject_history", self.subject_vocab.to_storage());
         if let Some(folder) = &self.settings.last_folder {
             storage.set_string("last_folder", folder.to_string_lossy().into_owned());
         }
     }
 }
 
+fn title_id() -> Id {
+    Id::unique("title")
+}
+
+fn subject_id() -> Id {
+    Id::unique("subject")
+}
+
+fn comment_id() -> Id {
+    Id::unique("comment")
+}
+
+fn tags_id() -> Id {
+    Id::unique("tags")
+}
+
+fn authors_id() -> Id {
+    Id::unique("authors")
+}
+
 fn field_label(ui: &mut egui::Ui, text: &str) {
     ui.add_space(8.0);
     ui.label(RichText::new(text).weak().small());
+}
+
+/// The text field an edit types into, if that's all it does. Typing in one
+/// field merges into a single undo step.
+fn typing_field(patch: &MetadataPatch) -> Option<Field> {
+    let only_text = patch.rating.is_none()
+        && patch.tags.is_none()
+        && patch.authors.is_none()
+        && patch.add_tags.is_empty()
+        && patch.remove_tags.is_empty()
+        && patch.add_authors.is_empty()
+        && patch.remove_authors.is_empty();
+    match (&patch.title, &patch.subject, &patch.comment) {
+        (Some(_), None, None) if only_text => Some(Field::Title),
+        (None, Some(_), None) if only_text => Some(Field::Subject),
+        (None, None, Some(_)) if only_text => Some(Field::Comment),
+        _ => None,
+    }
+}
+
+/// A short description of an edit, for the undo menu and status line.
+fn describe(patch: &MetadataPatch) -> String {
+    let names = |items: &[String]| {
+        items
+            .iter()
+            .map(|i| format!("\u{201c}{i}\u{201d}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut parts = Vec::new();
+    if patch.title.is_some() {
+        parts.push("Edit title".to_string());
+    }
+    if patch.subject.is_some() {
+        parts.push("Edit subject".to_string());
+    }
+    if patch.comment.is_some() {
+        parts.push("Edit comments".to_string());
+    }
+    if let Some(stars) = patch.rating {
+        parts.push(match stars {
+            0 => "Clear rating".to_string(),
+            1 => "Rate 1 star".to_string(),
+            n => format!("Rate {n} stars"),
+        });
+    }
+    if patch.tags.is_some() {
+        parts.push("Reorder tags".to_string());
+    }
+    if patch.authors.is_some() {
+        parts.push("Reorder authors".to_string());
+    }
+    for (items, one, many) in [
+        (&patch.add_tags, "Add tag", "Add tags"),
+        (&patch.remove_tags, "Remove tag", "Remove tags"),
+        (&patch.add_authors, "Add author", "Add authors"),
+        (&patch.remove_authors, "Remove author", "Remove authors"),
+    ] {
+        if !items.is_empty() {
+            let verb = if items.len() == 1 { one } else { many };
+            parts.push(format!("{verb} {}", names(items)));
+        }
+    }
+    if parts.is_empty() {
+        "Edit".into()
+    } else {
+        parts.join(", ")
+    }
+}
+
+/// Copied metadata as readable text, for pasting into other programs.
+fn metadata_as_text(m: &Metadata) -> String {
+    let mut lines = Vec::new();
+    let mut add = |name: &str, value: String| {
+        if !value.is_empty() {
+            lines.push(format!("{name}: {value}"));
+        }
+    };
+    add("Title", m.title.clone().unwrap_or_default());
+    add("Subject", m.subject.clone().unwrap_or_default());
+    add(
+        "Rating",
+        if m.rating > 0 {
+            format!("{} / 5", m.rating)
+        } else {
+            String::new()
+        },
+    );
+    add("Tags", m.tags.join("; "));
+    add("Authors", m.authors.join("; "));
+    add("Comments", m.comment.clone().unwrap_or_default());
+    lines.join("\n")
 }
 
 fn plural(n: usize) -> &'static str {
