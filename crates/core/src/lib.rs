@@ -10,7 +10,7 @@ mod media;
 mod metadata;
 pub mod rating;
 
-pub use backend::MetadataBackend;
+pub use backend::{MetadataBackend, WriteOptions};
 pub use error::{Error, Result};
 pub use media::MediaKind;
 pub use metadata::{Field, Metadata, MetadataPatch};

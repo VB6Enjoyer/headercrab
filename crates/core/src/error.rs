@@ -9,8 +9,16 @@ pub enum Error {
     Unsupported(PathBuf),
     /// A rating outside 0–5 stars.
     InvalidRating(u8),
-    /// The file type can't store this field (for example Subject on an MP4).
+    /// The file type can't store this field.
     FieldNotWritable {
+        path: PathBuf,
+        field: crate::Field,
+    },
+    /// The file has the read-only attribute set.
+    ReadOnly(PathBuf),
+    /// After writing, a field didn't read back as written. The original
+    /// file was left untouched.
+    VerifyFailed {
         path: PathBuf,
         field: crate::Field,
     },
@@ -33,6 +41,12 @@ impl fmt::Display for Error {
             Error::FieldNotWritable { path, field } => {
                 write!(f, "{}: this file type can't store {field}", path.display())
             }
+            Error::ReadOnly(path) => write!(f, "{}: the file is read-only", path.display()),
+            Error::VerifyFailed { path, field } => write!(
+                f,
+                "{}: {field} didn't save correctly, so the file was left unchanged",
+                path.display()
+            ),
             Error::Io(err) => write!(f, "{err}"),
             Error::Backend(msg) => write!(f, "{msg}"),
         }

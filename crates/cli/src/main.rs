@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
-use headercrab_core::{Metadata, MetadataBackend, MetadataPatch, Result};
+use headercrab_core::{Metadata, MetadataBackend, MetadataPatch, Result, WriteOptions};
 
 #[derive(Parser)]
 #[command(name = "headercrab", version, about)]
@@ -28,7 +28,7 @@ enum Command {
         #[command(flatten)]
         edits: Edits,
         #[command(flatten)]
-        write: WriteOptions,
+        write: WriteArgs,
     },
     /// Copy every field from one file onto others
     Copy {
@@ -38,7 +38,7 @@ enum Command {
         #[arg(required = true)]
         to: Vec<PathBuf>,
         #[command(flatten)]
-        write: WriteOptions,
+        write: WriteArgs,
     },
 }
 
@@ -85,13 +85,16 @@ impl Edits {
 }
 
 #[derive(Args)]
-struct WriteOptions {
+struct WriteArgs {
     /// Show what would change without writing anything
     #[arg(long)]
     dry_run: bool,
     /// Keep a copy of the original file next to it (<name>.headercrab-bak)
     #[arg(long)]
     backup: bool,
+    /// Keep the file's "Date modified" unchanged
+    #[arg(long)]
+    keep_date: bool,
 }
 
 fn main() -> ExitCode {
@@ -170,7 +173,7 @@ fn edit(
     backend: &dyn MetadataBackend,
     file: &Path,
     patch: &MetadataPatch,
-    options: &WriteOptions,
+    options: &WriteArgs,
 ) -> Result<()> {
     let mut metadata = backend.read(file)?;
     let changed = metadata.apply(patch)?;
@@ -189,7 +192,10 @@ fn edit(
     if options.backup {
         backup(file)?;
     }
-    backend.write(file, &metadata, &changed)?;
+    let write_options = WriteOptions {
+        keep_modified_date: options.keep_date,
+    };
+    backend.write(file, &metadata, &changed, &write_options)?;
     println!("{}: changed {}", file.display(), names.join(", "));
     Ok(())
 }

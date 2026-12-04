@@ -5,10 +5,14 @@
 
 #![cfg(windows)]
 
+mod safe;
+
 use std::mem::ManuallyDrop;
 use std::path::{Path, PathBuf};
 
-use headercrab_core::{rating, Error, Field, MediaKind, Metadata, MetadataBackend, Result};
+use headercrab_core::{
+    rating, Error, Field, MediaKind, Metadata, MetadataBackend, Result, WriteOptions,
+};
 use windows::core::{HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{E_OUTOFMEMORY, PROPERTYKEY};
 use windows::Win32::Storage::EnhancedStorage::{
@@ -109,56 +113,102 @@ impl MetadataBackend for WindowsBackend {
         })
     }
 
-    fn write(&self, path: &Path, metadata: &Metadata, fields: &[Field]) -> Result<()> {
+    fn write(
+        &self,
+        path: &Path,
+        metadata: &Metadata,
+        fields: &[Field],
+        options: &WriteOptions,
+    ) -> Result<()> {
         if fields.is_empty() {
             return Ok(());
         }
         let path = checked_path(path)?;
-        let store = open_store(&path, GPS_READWRITE)?;
+        if std::fs::metadata(&path)?.permissions().readonly() {
+            return Err(Error::ReadOnly(path));
+        }
+        let modified = if options.keep_modified_date {
+            Some(safe::modified_time(&path)?)
+        } else {
+            None
+        };
 
-        for &field in fields {
-            let value = match field {
-                Field::Title => text_value(metadata.title.as_deref()),
-                Field::Subject => text_value(metadata.subject.as_deref()),
-                Field::Comment => text_value(metadata.comment.as_deref()),
-                Field::Tags => list_value(&metadata.tags),
-                Field::Authors => list_value(&metadata.authors),
-                Field::Rating => Ok(match rating::stars_to_windows(metadata.rating)? {
-                    Some(stored) => PropVar::from_u32(stored),
-                    None => PropVar::empty(),
-                }),
-            }
-            .map_err(|e| backend_err(&path, &format!("couldn't prepare {field}"), e))?;
+        // Write to a copy and check it; the original isn't touched until
+        // the copy is known to be good.
+        let temp = safe::TempCopy::of(&path)?;
+        write_in_place(temp.path(), &path, metadata, fields)?;
 
-            // An empty value removes the property from the file.
-            unsafe { store.SetValue(key(field), &value.0) }.map_err(|e| {
-                if is_not_writable(&e) {
-                    Error::FieldNotWritable {
-                        path: path.clone(),
-                        field,
-                    }
-                } else {
-                    backend_err(&path, &format!("couldn't set {field}"), e)
-                }
-            })?;
+        let written = self.read(temp.path()).map_err(|_| Error::VerifyFailed {
+            path: path.clone(),
+            field: fields[0],
+        })?;
+        if let Some(&field) = metadata
+            .changed_fields(&written)
+            .iter()
+            .find(|f| fields.contains(f))
+        {
+            return Err(Error::VerifyFailed { path, field });
         }
 
-        // Nothing touches the file until Commit, so a failure above leaves
-        // it as it was.
-        unsafe { store.Commit() }.map_err(|e| backend_err(&path, "couldn't save", e))
+        temp.replace(&path)?;
+        if let Some(time) = modified {
+            safe::set_modified_time(&path, time)?;
+        }
+        Ok(())
     }
+}
+
+/// Sets `fields` on `file` through its property handler and commits.
+/// Errors name `shown_as` (the user's file) rather than the temporary copy.
+fn write_in_place(
+    file: &Path,
+    shown_as: &Path,
+    metadata: &Metadata,
+    fields: &[Field],
+) -> Result<()> {
+    let path = shown_as.to_path_buf();
+    let hfile = HSTRING::from(file.as_os_str());
+    let store: IPropertyStore =
+        unsafe { SHGetPropertyStoreFromParsingName(&hfile, None, GPS_READWRITE) }
+            .map_err(|e| backend_err(&path, "couldn't open the file's properties", e))?;
+
+    for &field in fields {
+        let value = match field {
+            Field::Title => text_value(metadata.title.as_deref()),
+            Field::Subject => text_value(metadata.subject.as_deref()),
+            Field::Comment => text_value(metadata.comment.as_deref()),
+            Field::Tags => list_value(&metadata.tags),
+            Field::Authors => list_value(&metadata.authors),
+            Field::Rating => Ok(match rating::stars_to_windows(metadata.rating)? {
+                Some(stored) => PropVar::from_u32(stored),
+                None => PropVar::empty(),
+            }),
+        }
+        .map_err(|e| backend_err(&path, &format!("couldn't prepare {field}"), e))?;
+
+        // An empty value removes the property from the file.
+        unsafe { store.SetValue(key(field), &value.0) }.map_err(|e| {
+            if is_not_writable(&e) {
+                Error::FieldNotWritable {
+                    path: path.clone(),
+                    field,
+                }
+            } else {
+                backend_err(&path, &format!("couldn't set {field}"), e)
+            }
+        })?;
+    }
+
+    // Nothing touches the file until Commit, so a failure above leaves
+    // it as it was.
+    unsafe { store.Commit() }.map_err(|e| backend_err(&path, "couldn't save", e))
 }
 
 /// Errors handlers return for properties a file type doesn't support.
 fn is_not_writable(err: &windows::core::Error) -> bool {
-    const E_ACCESSDENIED: i32 = 0x8007_0005_u32 as i32;
-    const STG_E_ACCESSDENIED: i32 = 0x8003_0005_u32 as i32;
     const E_INVALIDARG: i32 = 0x8007_0057_u32 as i32;
     const E_NOTIMPL: i32 = 0x8000_4001_u32 as i32;
-    matches!(
-        err.code().0,
-        E_ACCESSDENIED | STG_E_ACCESSDENIED | E_INVALIDARG | E_NOTIMPL
-    )
+    matches!(err.code().0, E_INVALIDARG | E_NOTIMPL)
 }
 
 /// Owns a PROPVARIANT and frees whatever it points to when dropped.

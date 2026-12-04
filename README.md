@@ -43,7 +43,13 @@ headercrab set konata_01.jpg --rating 3 --dry-run
 
 Tags and authors are separated with `;` and keep the order you give them. Duplicate tags are dropped, ignoring case.
 
-HeaderCrab leaves no extra files behind. Pass `--backup` to keep a copy of the original next to it as `<name>.headercrab-bak` (made only the first time, so it's always the original).
+### Saving safely
+
+Every save goes to a temporary copy next to the file (`~headercrab-<name>`). HeaderCrab reads the copy back to check every field, and only then swaps it in for the original. If anything fails (the file is open in another program, a field doesn't save, the file is read-only), the original stays exactly as it was. The temporary copy is always deleted, so HeaderCrab leaves no extra files behind.
+
+Saving updates the file's "Date modified", like Explorer does. Pass `--keep-date` to keep it as it was, so files sorted by date don't move around.
+
+Pass `--backup` if you also want a permanent copy of the original, saved next to it as `<name>.headercrab-bak` (made only the first time, so it's always the original).
 
 ## Field mapping
 
