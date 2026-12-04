@@ -1,0 +1,19 @@
+[package]
+name = "headercrab-app"
+description = "HeaderCrab desktop app: browse a folder, preview images and edit their metadata"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "headercrab-gui"
+path = "src/main.rs"
+
+[dependencies]
+headercrab-core.workspace = true
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "persistence"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "rayon"] }
+rfd = "0.18"
+
+[target.'cfg(windows)'.dependencies]
+headercrab-backend-windows.workspace = true

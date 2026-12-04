@@ -1,0 +1,17 @@
+[package]
+name = "headercrab-cli"
+description = "Command-line tool to read and edit image and video metadata the way Explorer does"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "headercrab"
+path = "src/main.rs"
+
+[dependencies]
+headercrab-core.workspace = true
+clap = { version = "4", features = ["derive"] }
+
+[target.'cfg(windows)'.dependencies]
+headercrab-backend-windows.workspace = true
