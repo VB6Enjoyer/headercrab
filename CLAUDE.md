@@ -1,11 +1,15 @@
 ## Overview
-<!-- TODO: one or two lines on what this project is and its stack. -->
+HeaderCrab: a desktop tool (Rust, Cargo workspace) for editing JPG/MP4 metadata (Title, Subject, Rating, Tags, Comments, Authors) so Windows Explorer can sort and search on it. On Windows it writes through the Windows Property System, the same handlers Explorer uses. Linux support is planned.
+
+- `crates/core`: metadata model, edits, backend trait (platform-independent, unit-tested)
+- `crates/backend-windows`: Windows Property System backend
+- `crates/cli`: the `headercrab` command-line tool
 
 ## Commands
-<!-- TODO: fill in per project; Claude runs these before pushing. -->
-- Install: `npm install`
-- Test: `npm test`
-- Lint commits: `npm run lint:commits`
+- Build: `cargo build`
+- Test: `cargo test`
+- Lint: `cargo clippy --all-targets -- -D warnings` and `cargo fmt --check`
+- Lint commits: `npm install` once, then `npm run lint:commits` (commitlint via Husky)
 
 ## Git commits and PRs
 - Use Conventional Commits: `type(scope): short description`, imperative mood, lowercase, no trailing period.
