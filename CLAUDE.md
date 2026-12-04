@@ -4,6 +4,7 @@ HeaderCrab: a desktop tool (Rust, Cargo workspace) for editing JPG/MP4 metadata 
 - `crates/core`: metadata model, edits, backend trait (platform-independent, unit-tested)
 - `crates/backend-windows`: Windows Property System backend
 - `crates/cli`: the `headercrab` command-line tool
+- `crates/app`: the `headercrab-gui` desktop app (egui/eframe)
 
 ## Commands
 - Build: `cargo build`

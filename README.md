@@ -4,7 +4,7 @@ Edit the metadata of your JPG images and MP4 videos (Title, Subject, Rating, Tag
 
 On Windows, HeaderCrab writes through the Windows Property System, the same property handlers Explorer uses. What you write appears in Explorer's columns and search exactly as if Explorer had written it.
 
-> **Status:** early development. The command-line tool works on Windows; the desktop app and Linux support are next.
+> **Status:** early development. The desktop app and the command-line tool work on Windows; Linux support is planned.
 
 ## Build
 
@@ -14,7 +14,19 @@ Needs Rust (stable) and, on Windows, the Visual Studio C++ build tools.
 cargo build --release
 ```
 
-The tool is built at `target\release\headercrab.exe`.
+This builds two programs: the desktop app `target\release\headercrab-gui.exe` and the command-line tool `target\release\headercrab.exe`.
+
+## Desktop app
+
+Run `headercrab-gui`, then open a folder (**Open folder…**, Ctrl+O, or drag a folder or files onto the window). You can also pass a folder or file when starting it: `headercrab-gui D:\Pictures\Fanart`.
+
+- **File list** (left): click to select, Ctrl+click to add or remove, Shift+click for a range. Arrow keys, Page Up/Down and Home/End move through the list; Ctrl+A selects everything. Type in the filter box to search by name, tag, author, title or subject. Tick **Include subfolders** to list files in subfolders too.
+- **Preview** (centre): fits the pane; scroll to zoom, drag to pan, double-click to switch between fit and 100%. Videos show a still frame; **Open in player** plays them in your default player.
+- **Editor** (right): edit Title, Rating, Tags, Authors, Subject and Comments. Comments can hold several lines and any language, including Japanese. Type a tag or author and press Enter or a comma to add it; drag tags to reorder them; click × to remove one.
+
+With several files selected, the editor shows what they have in common. Fields that differ say *(multiple values)* and are left alone unless you change them. Tags that only some files have are drawn faded: click **+** to add one to every selected file, or **×** to remove it from all of them.
+
+Changed files get a dot in the list. **Save** (Ctrl+S) writes them all; **Discard changes** throws away the edits for the selected files. If you close the app or open another folder with unsaved changes, it asks first. Under **Settings** you can put the preview on the other side and keep each file's "Date modified" when saving.
 
 ## Command-line usage
 
