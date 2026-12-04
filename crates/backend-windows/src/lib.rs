@@ -6,6 +6,9 @@
 #![cfg(windows)]
 
 mod safe;
+mod thumbnail;
+
+pub use thumbnail::{thumbnail, Rgba};
 
 use std::mem::ManuallyDrop;
 use std::path::{Path, PathBuf};
