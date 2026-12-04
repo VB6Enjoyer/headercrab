@@ -1,0 +1,16 @@
+//! Core types for HeaderCrab: the metadata model, edits to it, and the
+//! trait every platform backend implements.
+//!
+//! Nothing in here touches files. Backends (Windows Property System,
+//! later a portable one for Linux) do the reading and writing.
+
+mod backend;
+mod error;
+mod media;
+mod metadata;
+pub mod rating;
+
+pub use backend::MetadataBackend;
+pub use error::{Error, Result};
+pub use media::MediaKind;
+pub use metadata::{Field, Metadata, MetadataPatch};

@@ -1,0 +1,8 @@
+[package]
+name = "headercrab-core"
+description = "Metadata model and backend trait shared by every HeaderCrab frontend"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]

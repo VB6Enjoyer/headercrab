@@ -8,3 +8,6 @@ Thumbs.db
 .vscode/
 *.log
 .claude/settings.local.json
+
+# Rust
+/target/

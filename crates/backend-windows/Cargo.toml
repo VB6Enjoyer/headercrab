@@ -1,0 +1,20 @@
+[package]
+name = "headercrab-backend-windows"
+description = "HeaderCrab backend that reads and writes metadata through the Windows Property System"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+headercrab-core.workspace = true
+
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.101"
+features = [
+    "Win32_Foundation",
+    "Win32_Storage_EnhancedStorage",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+    "Win32_UI_Shell_PropertiesSystem",
+]

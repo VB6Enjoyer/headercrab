@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `headercrab` command-line tool (`crates/cli`) with `get`, `set` and `copy` commands for Title, Subject, Rating, Tags, Comments and Authors on JPG and MP4 files. On Windows it writes through the same property handlers as Explorer, so values show in Explorer's columns and search. `--backup` keeps a `<name>.headercrab-bak` copy of the original.
 - Commit, PR-title and changelog enforcement (commitlint, Husky, GitHub Actions).
 - PR template organized by Keep a Changelog categories.
 
