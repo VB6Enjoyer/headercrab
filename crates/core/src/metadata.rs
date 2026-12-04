@@ -70,24 +70,18 @@ impl Metadata {
             rating::stars_to_windows(stars)?;
             self.rating = stars;
         }
-        if let Some(authors) = &patch.authors {
-            self.authors = normalize_list(authors);
-        }
-        if let Some(tags) = &patch.tags {
-            self.tags = normalize_list(tags);
-        }
-        if !patch.add_tags.is_empty() {
-            let mut tags = self.tags.clone();
-            tags.extend(patch.add_tags.iter().cloned());
-            self.tags = normalize_list(&tags);
-        }
-        if !patch.remove_tags.is_empty() {
-            let remove: Vec<String> = normalize_list(&patch.remove_tags)
-                .iter()
-                .map(|t| t.to_lowercase())
-                .collect();
-            self.tags.retain(|t| !remove.contains(&t.to_lowercase()));
-        }
+        edit_list(
+            &mut self.authors,
+            patch.authors.as_deref(),
+            &patch.add_authors,
+            &patch.remove_authors,
+        );
+        edit_list(
+            &mut self.tags,
+            patch.tags.as_deref(),
+            &patch.add_tags,
+            &patch.remove_tags,
+        );
 
         Ok(self.changed_fields(&before))
     }
@@ -116,8 +110,12 @@ pub struct MetadataPatch {
     pub subject: Option<String>,
     pub comment: Option<String>,
     pub rating: Option<u8>,
-    /// Replaces all authors.
+    /// Replaces all authors. Applied before `add_authors` and `remove_authors`.
     pub authors: Option<Vec<String>>,
+    /// Appended to the end, skipping authors the file already has.
+    pub add_authors: Vec<String>,
+    /// Removed wherever they are, ignoring case.
+    pub remove_authors: Vec<String>,
     /// Replaces all tags. Applied before `add_tags` and `remove_tags`.
     pub tags: Option<Vec<String>>,
     /// Appended to the end, skipping tags the file already has.
@@ -133,6 +131,8 @@ impl MetadataPatch {
             && self.comment.is_none()
             && self.rating.is_none()
             && self.authors.is_none()
+            && self.add_authors.is_empty()
+            && self.remove_authors.is_empty()
             && self.tags.is_none()
             && self.add_tags.is_empty()
             && self.remove_tags.is_empty()
@@ -148,9 +148,32 @@ impl MetadataPatch {
             rating: Some(metadata.rating),
             authors: Some(metadata.authors.clone()),
             tags: Some(metadata.tags.clone()),
-            add_tags: Vec::new(),
-            remove_tags: Vec::new(),
+            ..Default::default()
         }
+    }
+}
+
+/// Applies a replace / add / remove edit to a list field.
+fn edit_list(
+    list: &mut Vec<String>,
+    replace: Option<&[String]>,
+    add: &[String],
+    remove: &[String],
+) {
+    if let Some(items) = replace {
+        *list = normalize_list(items);
+    }
+    if !add.is_empty() {
+        let mut items = list.clone();
+        items.extend(add.iter().cloned());
+        *list = normalize_list(&items);
+    }
+    if !remove.is_empty() {
+        let remove: Vec<String> = normalize_list(remove)
+            .iter()
+            .map(|t| t.to_lowercase())
+            .collect();
+        list.retain(|t| !remove.contains(&t.to_lowercase()));
     }
 }
 
@@ -236,6 +259,24 @@ mod tests {
             m.tags,
             strings(&["Izumi Konata", "Blue hair", "Smug", "Ahoge"])
         );
+    }
+
+    #[test]
+    fn authors_can_be_added_and_removed() {
+        let mut m = sample();
+        let patch = MetadataPatch {
+            add_authors: strings(&["Second Artist", "DRAWING193"]),
+            ..Default::default()
+        };
+        assert_eq!(m.apply(&patch).unwrap(), vec![Field::Authors]);
+        assert_eq!(m.authors, strings(&["drawing193", "Second Artist"]));
+
+        let patch = MetadataPatch {
+            remove_authors: strings(&["drawing193"]),
+            ..Default::default()
+        };
+        m.apply(&patch).unwrap();
+        assert_eq!(m.authors, strings(&["Second Artist"]));
     }
 
     #[test]

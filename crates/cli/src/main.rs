@@ -80,6 +80,7 @@ impl Edits {
             tags: self.tags.map(|t| vec![t]),
             add_tags: self.add_tags,
             remove_tags: self.remove_tags,
+            ..Default::default()
         }
     }
 }

@@ -9,8 +9,10 @@ mod error;
 mod media;
 mod metadata;
 pub mod rating;
+mod summary;
 
 pub use backend::{MetadataBackend, WriteOptions};
 pub use error::{Error, Result};
 pub use media::MediaKind;
 pub use metadata::{Field, Metadata, MetadataPatch};
+pub use summary::{ListSummary, Shared, Summary};
