@@ -9,6 +9,8 @@ use headercrab_core::{
     WriteOptions,
 };
 
+mod wildcards;
+
 #[derive(Parser)]
 #[command(name = "headercrab", version, about)]
 struct Cli {
@@ -137,8 +139,12 @@ fn main() -> ExitCode {
         }
     };
 
+    // Wildcards that matched no file make the run fail, after the rest is done.
+    let mut all_matched = true;
+    let mut expand = |files| wildcards::expand(files, &mut all_matched);
+
     let ok = match cli.command {
-        Command::Get { files } => for_each(&files, |f| {
+        Command::Get { files } => for_each(&expand(files), |f| {
             let metadata = backend.read(f)?;
             print_metadata(f, &metadata);
             Ok(())
@@ -153,7 +159,9 @@ fn main() -> ExitCode {
                 eprintln!("error: nothing to change; see `headercrab set --help`");
                 return ExitCode::FAILURE;
             }
-            for_each(&files, |f| edit(&*backend, f, &|m| m.apply(&patch), &write))
+            for_each(&expand(files), |f| {
+                edit(&*backend, f, &|m| m.apply(&patch), &write)
+            })
         }
         Command::Rename {
             from,
@@ -174,11 +182,11 @@ fn main() -> ExitCode {
                     Vec::new()
                 })
             };
-            for_each(&files, |f| edit(&*backend, f, &rename, &write))
+            for_each(&expand(files), |f| edit(&*backend, f, &rename, &write))
         }
         Command::Find { query, files } => {
             let query = Query::parse(&query);
-            for_each(&files, |f| {
+            for_each(&expand(files), |f| {
                 let kind = MediaKind::from_path(f)
                     .ok_or_else(|| headercrab_core::Error::Unsupported(f.to_path_buf()))?;
                 let name = f.file_name().unwrap_or_default().to_string_lossy();
@@ -191,7 +199,9 @@ fn main() -> ExitCode {
         Command::Copy { from, to, write } => match backend.read(&from) {
             Ok(source) => {
                 let patch = MetadataPatch::from_metadata(&source);
-                for_each(&to, |f| edit(&*backend, f, &|m| m.apply(&patch), &write))
+                for_each(&expand(to), |f| {
+                    edit(&*backend, f, &|m| m.apply(&patch), &write)
+                })
             }
             Err(err) => {
                 eprintln!("error: {err}");
@@ -200,7 +210,7 @@ fn main() -> ExitCode {
         },
     };
 
-    if ok {
+    if ok && all_matched {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE

@@ -125,14 +125,16 @@ headercrab copy konata_01.jpg konata_02.jpg konata_03.jpg
 headercrab set konata_01.jpg --rating 3 --dry-run
 
 # Rename a tag in every file; repeat --from to merge several into one
-headercrab rename --from white_hair --from "white hair" --to "White hair" konata_01.jpg konata_02.jpg
+headercrab rename --from white_hair --from "white hair" --to "White hair" *.jpg
 
 # Remove a tag (leave out --to); --authors works on authors instead
-headercrab rename --from POV konata_01.jpg clip.mp4
+headercrab rename --from POV *.jpg *.mp4
 
 # List the files that match a search (same terms as the desktop app's filter)
-headercrab find "tag:smug -tag:pov rating>=4" konata_01.jpg konata_02.jpg clip.mp4
+headercrab find "tag:smug -tag:pov rating>=4" *.jpg *.mp4
 ```
+
+File names can use the wildcards `*` (any characters) and `?` (one character), also in PowerShell and cmd: `*.jpg`, `konata_??.mp4`, `D:\Pictures\*.jpg`. Wildcards only work in the file name, not in folder names, and only match JPG and MP4 files.
 
 Tags and authors are separated with `;` and keep the order you give them. Duplicate tags are dropped, ignoring case.
 
