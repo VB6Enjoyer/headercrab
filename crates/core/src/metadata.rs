@@ -102,6 +102,54 @@ impl Metadata {
     }
 }
 
+/// The two list fields, for edits that work on either.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ListField {
+    Tags,
+    Authors,
+}
+
+impl Metadata {
+    pub fn list(&self, field: ListField) -> &[String] {
+        match field {
+            ListField::Tags => &self.tags,
+            ListField::Authors => &self.authors,
+        }
+    }
+
+    /// Renames items across a list: every item matching one of `from`
+    /// (ignoring case) is replaced by `to`, which takes the place of the
+    /// first match. Several names become one (a merge), and `to: None`
+    /// removes them. Returns whether the list changed.
+    pub fn rename_items(&mut self, field: ListField, from: &[String], to: Option<&str>) -> bool {
+        let from: Vec<String> = from.iter().map(|f| f.trim().to_lowercase()).collect();
+        let to = to.map(str::trim).filter(|t| !t.is_empty());
+        let list = match field {
+            ListField::Tags => &mut self.tags,
+            ListField::Authors => &mut self.authors,
+        };
+        if !list.iter().any(|item| from.contains(&item.to_lowercase())) {
+            return false;
+        }
+        let mut renamed = Vec::with_capacity(list.len());
+        let mut placed = false;
+        for item in list.iter() {
+            if from.contains(&item.to_lowercase()) {
+                if let (Some(to), false) = (to, placed) {
+                    renamed.push(to.to_string());
+                    placed = true;
+                }
+            } else {
+                renamed.push(item.clone());
+            }
+        }
+        let renamed = normalize_list(&renamed);
+        let changed = renamed != *list;
+        *list = renamed;
+        changed
+    }
+}
+
 /// A set of edits. `None` leaves a field alone; an empty string or list
 /// clears it; a rating of 0 clears the rating.
 #[derive(Debug, Clone, Default)]
@@ -339,6 +387,32 @@ mod tests {
             .apply(&MetadataPatch::from_metadata(&source))
             .unwrap();
         assert_eq!(target, source);
+    }
+
+    #[test]
+    fn renaming_keeps_the_position() {
+        let mut m = sample();
+        assert!(m.rename_items(ListField::Tags, &strings(&["blue HAIR"]), Some("Blue Hair")));
+        assert_eq!(m.tags, strings(&["Izumi Konata", "Blue Hair", "Smug"]));
+        // Same spelling: nothing to do.
+        assert!(!m.rename_items(ListField::Tags, &strings(&["blue hair"]), Some("Blue Hair")));
+        // Not there: nothing to do.
+        assert!(!m.rename_items(ListField::Authors, &strings(&["nobody"]), Some("x")));
+    }
+
+    #[test]
+    fn merging_and_removing() {
+        let mut m = Metadata {
+            tags: strings(&["white_hair", "Smug", "White hair", "white-hair"]),
+            ..Default::default()
+        };
+        let from = strings(&["white_hair", "white-hair"]);
+        assert!(m.rename_items(ListField::Tags, &from, Some("White hair")));
+        assert_eq!(m.tags, strings(&["White hair", "Smug"]));
+
+        assert!(m.rename_items(ListField::Tags, &strings(&["smug"]), None));
+        assert_eq!(m.tags, strings(&["White hair"]));
+        assert_eq!(m.list(ListField::Tags), ["White hair"]);
     }
 
     #[test]

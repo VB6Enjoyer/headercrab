@@ -47,6 +47,22 @@ impl Vocabulary {
         }
     }
 
+    /// Forgets the names in `from` (any spelling), carrying how often
+    /// they were used over to `to`, which also becomes the spelling shown.
+    pub fn rename(&mut self, from: &[String], to: Option<&str>) {
+        let mut uses = 0;
+        for name in from {
+            if let Some(entry) = self.entries.remove(&name.trim().to_lowercase()) {
+                uses += entry.uses;
+            }
+        }
+        if let Some(to) = to.map(str::trim).filter(|t| !t.is_empty()) {
+            let entry = self.entry(to);
+            entry.name = to.to_string();
+            entry.uses += uses;
+        }
+    }
+
     fn entry(&mut self, name: &str) -> &mut Entry {
         self.entries
             .entry(name.to_lowercase())

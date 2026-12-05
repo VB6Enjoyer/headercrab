@@ -24,7 +24,7 @@ On Linux, video previews use `ffmpegthumbnailer` or `ffmpeg` if one is installed
 
 Run `headercrab-gui`, then open a folder (**Open folder…**, Ctrl+O, or drag a folder or files onto the window). You can also pass a folder or file when starting it: `headercrab-gui D:\Pictures\Fanart`.
 
-- **File list** (left): click to select, Ctrl+click to add or remove, Shift+click for a range. Arrow keys, Page Up/Down and Home/End move through the list; Ctrl+A selects everything. Type in the filter box to search by name, tag, author, title or subject. Tick **Include subfolders** to list files in subfolders too.
+- **File list** (left): click to select, Ctrl+click to add or remove, Shift+click for a range. Arrow keys, Page Up/Down and Home/End move through the list; Ctrl+A selects everything. Type in the filter box to search by name, tag, author, title or subject, or with the terms under [Searching](#searching). Tick **Include subfolders** to list files in subfolders too.
 - **Preview** (centre): fits the pane; scroll to zoom, drag to pan, double-click to switch between fit and 100%. Videos show a still frame; **Open in player** plays them in your default player.
 - **Editor** (right): edit Title, Rating, Tags, Authors, Subject and Comments. Comments can hold several lines and any language, including Japanese. Type a tag or author and press Enter or a comma to add it; drag tags to reorder them; click × to remove one.
 
@@ -41,6 +41,29 @@ As you type a tag, author or subject, matching names already used in the folder 
 Every edit can be undone with Ctrl+Z and redone with Ctrl+Y, including edits to several files at once and after saving (undoing then marks the file as changed again). The **Edit** menu, also on right-click in the file list, says what will be undone.
 
 Ctrl+C copies every field of the file in the preview. Ctrl+V pastes them onto the selected files, replacing what they had; Ctrl+Shift+V only adds the copied tags, keeping each file's own.
+
+### Searching
+
+The filter box finds files with every term you type. Hover over it for a reminder.
+
+| Term | Finds files that |
+|---|---|
+| `konata`, `"blue hair"` | have the word or phrase anywhere: name, title, subject, comments, tags or authors |
+| `tag:smug`, `tag:"blue hair"` | have that exact tag (ignoring case) |
+| `tag:blue*` | have a tag starting with "blue" |
+| `author:drawing193` | have that author (`author:draw*` works too) |
+| `title:text`, `subject:text`, `comment:text`, `name:text` | have the text in that field |
+| `rating:4`, `rating>=4`, `rating<3` | have that rating (0 means unrated) |
+| `is:untagged`, `is:unrated` | have no tags, no rating |
+| `has:comment`, `no:authors` | have something in a field, or nothing (also title, subject, tags, rating) |
+| `type:jpg`, `type:mp4` | are images, videos |
+| `-term` | **don't** match the term: `tag:smug -tag:pov` |
+
+### Managing tags
+
+**Tools → Manage tags…** lists every tag in the open files with how many files use it. Tick one to rename it in every file, tick several to merge them into one name, or remove them everywhere. **Possible duplicates** at the top groups names that are probably the same one spelled differently, such as "White hair", "white hair" and "white_hair", with a button to merge each group into the most used spelling. **Manage authors…** does the same for authors.
+
+Changes count as normal edits: they show as unsaved until you press **Save**, and Ctrl+Z undoes the whole rename at once.
 
 ### Keyboard shortcuts
 
@@ -80,6 +103,15 @@ headercrab copy konata_01.jpg konata_02.jpg konata_03.jpg
 
 # Preview a change without writing
 headercrab set konata_01.jpg --rating 3 --dry-run
+
+# Rename a tag in every file; repeat --from to merge several into one
+headercrab rename --from white_hair --from "white hair" --to "White hair" konata_01.jpg konata_02.jpg
+
+# Remove a tag (leave out --to); --authors works on authors instead
+headercrab rename --from POV konata_01.jpg clip.mp4
+
+# List the files that match a search (same terms as the desktop app's filter)
+headercrab find "tag:smug -tag:pov rating>=4" konata_01.jpg konata_02.jpg clip.mp4
 ```
 
 Tags and authors are separated with `;` and keep the order you give them. Duplicate tags are dropped, ignoring case.

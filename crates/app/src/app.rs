@@ -9,7 +9,9 @@ use eframe::egui::{
     self, Align, Align2, Color32, FontId, Id, Key, Layout, Modifiers, RichText, Sense,
     TextureHandle, TextureOptions, Vec2, ViewportCommand,
 };
-use headercrab_core::{Field, MediaKind, Metadata, MetadataPatch, Shared, Summary, WriteOptions};
+use headercrab_core::{
+    Field, ListField, MediaKind, Metadata, MetadataPatch, Query, Shared, Summary, WriteOptions,
+};
 
 use crate::history::{Change, History};
 
@@ -18,6 +20,7 @@ use crate::platform;
 use crate::preview::PreviewView;
 use crate::scan::{self, FileEntry};
 use crate::suggest::Vocabulary;
+use crate::tags::{Rename, TagManager};
 use crate::widgets::{self, ListEdit};
 use crate::worker::{MetadataWorker, Response};
 
@@ -26,6 +29,14 @@ const PRELOAD_AROUND: usize = 2;
 const KEEP_AROUND: usize = 4;
 const ROW_HEIGHT: f32 = 22.0;
 const STATUS_TIMEOUT: Duration = Duration::from_secs(6);
+const FILTER_HELP: &str = "Every term must match:\n\
+    word or \"some words\": anywhere (name, title, tags…)\n\
+    tag:smug, tag:\"blue hair\", tag:blue*: has that tag\n\
+    author:name, title:text, subject:text, comment:text, name:text\n\
+    rating:4, rating>=4, rating<3\n\
+    is:untagged, is:unrated, no:authors, has:comment\n\
+    type:jpg, type:mp4\n\
+    -term: leave out files that match";
 /// Keys 0-5 set the rating (with Alt, also while typing).
 const RATING_KEYS: [Key; 6] = [
     Key::Num0,
@@ -137,6 +148,7 @@ pub struct HeaderCrabApp {
     subject_vocab: Vocabulary,
     /// The folder's tags or authors changed; recount them for suggestions.
     vocab_dirty: bool,
+    tag_manager: TagManager,
 
     status: Option<Status>,
     pending: Option<Pending>,
@@ -190,6 +202,7 @@ impl HeaderCrabApp {
             author_vocab: Vocabulary::from_storage(&get("author_history").unwrap_or_default()),
             subject_vocab: Vocabulary::from_storage(&get("subject_history").unwrap_or_default()),
             vocab_dirty: false,
+            tag_manager: TagManager::default(),
             status: None,
             pending: None,
             after_save: None,
@@ -291,24 +304,17 @@ impl HeaderCrabApp {
     // ----- Selection -----
 
     fn rebuild_view(&mut self) {
-        let needle = self.filter.trim().to_lowercase();
+        let query = Query::parse(&self.filter);
+        let empty = Metadata::default();
         self.view = (0..self.files.len())
             .filter(|&i| {
-                if needle.is_empty() {
+                if query.is_empty() {
                     return true;
                 }
+                // Files still being read are matched by name only.
                 let file = &self.files[i];
-                file.label.to_lowercase().contains(&needle)
-                    || self.current(&file.path).is_some_and(|m| {
-                        m.tags
-                            .iter()
-                            .chain(&m.authors)
-                            .any(|t| t.to_lowercase().contains(&needle))
-                            || [&m.title, &m.subject]
-                                .into_iter()
-                                .flatten()
-                                .any(|t| t.to_lowercase().contains(&needle))
-                    })
+                let metadata = self.current(&file.path).unwrap_or(&empty);
+                query.matches(&file.label, file.kind, metadata)
             })
             .collect();
         let visible: HashSet<usize> = self.view.iter().copied().collect();
@@ -568,6 +574,58 @@ impl HeaderCrabApp {
         }
     }
 
+    /// Renames, merges or removes a tag or author in every file in the
+    /// list, as one undo step.
+    fn rename_everywhere(&mut self, rename: Rename) {
+        let Rename { field, from, to } = rename;
+        let paths: Vec<PathBuf> = self.files.iter().map(|f| f.path.clone()).collect();
+        let mut changes = Vec::new();
+        for path in paths {
+            let Some(before) = self.current(&path).cloned() else {
+                continue;
+            };
+            let mut after = before.clone();
+            if after.rename_items(field, &from, to.as_deref()) {
+                self.set_current(&path, after.clone());
+                changes.push(Change {
+                    path,
+                    before,
+                    after,
+                });
+            }
+        }
+        let noun = match field {
+            ListField::Tags => "tag",
+            ListField::Authors => "author",
+        };
+        let label = match (&to, from.len()) {
+            (None, 1) => format!("Remove {noun} \"{}\"", from[0]),
+            (None, n) => format!("Remove {n} {noun}s"),
+            (Some(to), 1) => format!("Rename {noun} \"{}\" to \"{to}\"", from[0]),
+            (Some(to), _) => format!("Merge {noun}s into \"{to}\""),
+        };
+        let count = changes.len();
+        if count == 0 {
+            self.set_status(format!("{label}: no file needed changing."), false);
+            return;
+        }
+        let vocab = match field {
+            ListField::Tags => &mut self.tag_vocab,
+            ListField::Authors => &mut self.author_vocab,
+        };
+        vocab.rename(&from, to.as_deref());
+        self.history.record(label.clone(), changes, None);
+        self.editor_for.clear();
+        self.metadata_changed();
+        self.set_status(
+            format!(
+                "{label}: changed {count} file{}. Save to write them.",
+                plural(count)
+            ),
+            false,
+        );
+    }
+
     /// Recounts the tags and authors used in the open folder, for suggestions.
     fn update_vocabulary(&mut self) {
         if !self.vocab_dirty {
@@ -645,6 +703,7 @@ impl HeaderCrabApp {
 
     fn process_responses(&mut self, ctx: &egui::Context) {
         let mut finished = false;
+        let mut loaded = false;
         while let Some(response) = self.meta.try_recv() {
             match response {
                 Response::Loaded(path, result) => {
@@ -655,6 +714,7 @@ impl HeaderCrabApp {
                         Ok(metadata) => {
                             self.saved.insert(path, metadata);
                             self.vocab_dirty = true;
+                            loaded = true;
                         }
                         Err(err) => {
                             self.load_errors.insert(path, err);
@@ -679,6 +739,10 @@ impl HeaderCrabApp {
                     }
                 }
             }
+        }
+        // Files read just now may match the filter (or stop matching it).
+        if loaded && !self.filter.trim().is_empty() {
+            self.rebuild_view();
         }
         if finished && self.saving.is_empty() && !self.status.as_ref().is_some_and(|s| s.error) {
             let n = self.saved_batch;
@@ -994,15 +1058,25 @@ impl HeaderCrabApp {
                 self.rescan();
             }
             ui.separator();
-            let filter = ui.add(
-                egui::TextEdit::singleline(&mut self.filter)
-                    .hint_text("Filter by name, tag, author…")
-                    .desired_width(240.0),
-            );
+            let filter = ui
+                .add(
+                    egui::TextEdit::singleline(&mut self.filter)
+                        .hint_text("Filter: words, tag:x, rating>=4…")
+                        .desired_width(240.0),
+                )
+                .on_hover_text(FILTER_HELP);
             if filter.changed() {
                 self.rebuild_view();
             }
             ui.menu_button("Edit", |ui| self.edit_menu_items(ui));
+            ui.menu_button("Tools", |ui| {
+                if ui.button("Manage tags…").clicked() {
+                    self.tag_manager.show_for(ListField::Tags);
+                }
+                if ui.button("Manage authors…").clicked() {
+                    self.tag_manager.show_for(ListField::Authors);
+                }
+            });
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.menu_button("Settings", |ui| {
@@ -1577,6 +1651,24 @@ impl eframe::App for HeaderCrabApp {
             .show(ui, |ui| self.editor(ui));
         egui::CentralPanel::default().show(ui, |ui| self.preview(ui));
 
+        if self.tag_manager.open {
+            let (drafts, saved) = (&self.drafts, &self.saved);
+            let metas: Vec<&Metadata> = self
+                .files
+                .iter()
+                .filter_map(|f| drafts.get(&f.path).or_else(|| saved.get(&f.path)))
+                .collect();
+            // Files that couldn't be read never will be; don't wait for them.
+            let failed = self
+                .files
+                .iter()
+                .filter(|f| self.load_errors.contains_key(&f.path))
+                .count();
+            let loading = self.files.len().saturating_sub(metas.len() + failed);
+            if let Some(rename) = self.tag_manager.show(&ctx, &metas, loading) {
+                self.rename_everywhere(rename);
+            }
+        }
         self.unsaved_dialog(&ctx);
     }
 
