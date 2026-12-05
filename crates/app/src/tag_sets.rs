@@ -4,6 +4,7 @@
 //! switches to it. Saved as text (see [`to_text`]), which is also what "Edit
 //! as text" shows.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Align, Color32, CornerRadius, Layout, RichText, Sense, Stroke, Vec2};
@@ -20,13 +21,16 @@ const TEXT_HELP: &str = "\
 # [Name] starts a set. \"folder: D:\\Pictures\\Nature\" picks the set when that folder
 # (or one inside it) is opened. \"== Name\" starts a group of tags, and
 # \"== (other tags)\" marks where tags that aren't in the set go when sorting.
-# Every other line is a tag. Lines starting with # are ignored.
+# Every other line is a tag. A color such as #e5534b after a group or tag
+# colors it. Lines starting with # are ignored.
 ";
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Group {
     pub name: String,
     pub tags: Vec<String>,
+    /// The color of the group's tags (each can have its own instead).
+    pub color: Option<Color32>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -38,6 +42,8 @@ pub struct TagSet {
     /// Where tags that aren't in the set go when sorting: before the group
     /// at this index (so 0 is first, `groups.len()` last).
     pub others_at: usize,
+    /// Tags with their own color, by lowercase name.
+    pub colors: HashMap<String, Color32>,
 }
 
 fn same(a: &str, b: &str) -> bool {
@@ -56,10 +62,27 @@ impl TagSet {
             folders: Vec::new(),
             groups: vec![Group {
                 name: "Tags".into(),
-                tags: Vec::new(),
+                ..Default::default()
             }],
             others_at: 0,
+            colors: HashMap::new(),
         }
+    }
+
+    /// A tag's own color, or its group's.
+    pub fn color_of(&self, tag: &str) -> Option<Color32> {
+        if let Some(color) = self.colors.get(&tag.to_lowercase()) {
+            return Some(*color);
+        }
+        let (g, _) = self.find(tag)?;
+        self.groups[g].color
+    }
+
+    fn set_tag_color(&mut self, tag: &str, color: Option<Color32>) {
+        match color {
+            Some(color) => self.colors.insert(tag.to_lowercase(), color),
+            None => self.colors.remove(&tag.to_lowercase()),
+        };
     }
 
     /// Every tag in the set's order, and how many of them come before the
@@ -105,6 +128,7 @@ impl TagSet {
         if let Some((g, i)) = self.find(tag) {
             self.groups[g].tags.remove(i);
         }
+        self.colors.remove(&tag.to_lowercase());
     }
 
     fn remove_group(&mut self, group: usize) {
@@ -157,11 +181,12 @@ pub fn to_text(sets: &[TagSet]) -> String {
             if i == set.others_at {
                 out.push_str(&format!("== {OTHER_TAGS}\n"));
             }
-            out.push_str(format!("== {}", group.name).trim_end());
-            out.push('\n');
+            out.push_str(&with_color(&format!("== {}", group.name), group.color));
             for tag in &group.tags {
-                out.push_str(tag);
-                out.push('\n');
+                out.push_str(&with_color(
+                    tag,
+                    set.colors.get(&tag.to_lowercase()).copied(),
+                ));
             }
         }
         if set.others_at >= set.groups.len() {
@@ -207,8 +232,8 @@ pub fn parse(text: &str) -> Vec<TagSet> {
             }
             continue;
         }
-        if let Some(name) = line.strip_prefix("==") {
-            let name = name.trim();
+        if let Some(header) = line.strip_prefix("==") {
+            let (name, color) = split_color(header.trim());
             if same(name, OTHER_TAGS) {
                 set.others_at = set.groups.len();
                 new_group = true;
@@ -216,14 +241,19 @@ pub fn parse(text: &str) -> Vec<TagSet> {
                 set.groups.push(Group {
                     name: name.to_string(),
                     tags: Vec::new(),
+                    color,
                 });
                 new_group = false;
             }
             continue;
         }
-        let tag = clean(line);
+        let (text, color) = split_color(line);
+        let tag = clean(text);
         if tag.is_empty() || set.contains(&tag) {
             continue;
+        }
+        if let Some(color) = color {
+            set.colors.insert(tag.to_lowercase(), color);
         }
         if new_group || set.groups.is_empty() {
             set.groups.push(Group::default());
@@ -236,6 +266,88 @@ pub fn parse(text: &str) -> Vec<TagSet> {
             .push(tag);
     }
     sets
+}
+
+/// A line with a color after it, if it has one.
+fn with_color(text: &str, color: Option<Color32>) -> String {
+    match color {
+        Some(c) => format!(
+            "{}  #{:02x}{:02x}{:02x}\n",
+            text.trim_end(),
+            c.r(),
+            c.g(),
+            c.b()
+        ),
+        None => format!("{}\n", text.trim_end()),
+    }
+}
+
+/// Splits a color such as `#e5534b` off the end of a line.
+fn split_color(line: &str) -> (&str, Option<Color32>) {
+    let (rest, last) = match line.rsplit_once(char::is_whitespace) {
+        Some((rest, last)) => (rest.trim_end(), last),
+        None => ("", line),
+    };
+    let color = last
+        .strip_prefix('#')
+        .filter(|hex| hex.len() == 6)
+        .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+        .map(|rgb| Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8));
+    match color {
+        Some(color) => (rest, Some(color)),
+        None => (line, None),
+    }
+}
+
+/// The colors offered in the menus. "Edit as text" takes any other.
+const PALETTE: [(&str, Color32); 12] = [
+    ("Red", Color32::from_rgb(0xe5, 0x53, 0x4b)),
+    ("Orange", Color32::from_rgb(0xf0, 0x88, 0x3e)),
+    ("Yellow", Color32::from_rgb(0xe3, 0xb3, 0x41)),
+    ("Lime", Color32::from_rgb(0xa5, 0xd6, 0x3f)),
+    ("Green", Color32::from_rgb(0x57, 0xab, 0x5a)),
+    ("Teal", Color32::from_rgb(0x39, 0xc5, 0xbb)),
+    ("Blue", Color32::from_rgb(0x53, 0x9b, 0xf5)),
+    ("Indigo", Color32::from_rgb(0x6e, 0x7f, 0xf3)),
+    ("Purple", Color32::from_rgb(0xb0, 0x83, 0xf0)),
+    ("Pink", Color32::from_rgb(0xe2, 0x75, 0xad)),
+    ("Brown", Color32::from_rgb(0xa0, 0x78, 0x5a)),
+    ("Gray", Color32::from_rgb(0x8b, 0x94, 0x9e)),
+];
+
+/// Swatches to pick a color from. Returns the choice: `Some(None)` for
+/// `none_label`.
+fn color_menu(
+    ui: &mut egui::Ui,
+    current: Option<Color32>,
+    none_label: &str,
+) -> Option<Option<Color32>> {
+    let mut chosen = None;
+    egui::Grid::new("colors")
+        .spacing(Vec2::splat(4.0))
+        .show(ui, |ui| {
+            for (i, (name, color)) in PALETTE.into_iter().enumerate() {
+                let stroke = if current == Some(color) {
+                    Stroke::new(2.0, ui.visuals().strong_text_color())
+                } else {
+                    Stroke::NONE
+                };
+                let swatch = egui::Button::new("")
+                    .fill(color)
+                    .stroke(stroke)
+                    .min_size(Vec2::splat(22.0));
+                if ui.add(swatch).on_hover_text(name).clicked() {
+                    chosen = Some(Some(color));
+                }
+                if i % 6 == 5 {
+                    ui.end_row();
+                }
+            }
+        });
+    if ui.button(none_label).clicked() {
+        chosen = Some(None);
+    }
+    chosen
 }
 
 /// What the panel asks the app to do.
@@ -316,6 +428,14 @@ impl TagSets {
 
     pub fn active(&self) -> Option<&TagSet> {
         self.sets.get(self.active)
+    }
+
+    /// A tag's color: from the set showing, or else the first set that
+    /// gives it one.
+    pub fn color_of(&self, tag: &str) -> Option<Color32> {
+        self.active()
+            .and_then(|set| set.color_of(tag))
+            .or_else(|| self.sets.iter().find_map(|set| set.color_of(tag)))
     }
 
     /// Shows the set tied most closely to `folder`, if any is.
@@ -543,7 +663,7 @@ impl TagSets {
         if ui.button("Add a group").clicked() {
             set.groups.push(Group {
                 name: "New group".into(),
-                tags: Vec::new(),
+                ..Default::default()
             });
             let g = set.groups.len() - 1;
             self.start_rename(Naming::Group(g));
@@ -579,7 +699,7 @@ impl TagSets {
             if ui.button("Add a group").clicked() {
                 self.sets[self.active].groups.push(Group {
                     name: "Tags".into(),
-                    tags: Vec::new(),
+                    ..Default::default()
                 });
             }
         }
@@ -603,24 +723,31 @@ impl TagSets {
         };
         let names = group_names(set);
         let last = set.groups.len() - 1;
+        let group_color = group.color;
+        let colors: Vec<Option<Color32>> = tags.iter().map(|t| set.color_of(t)).collect();
+        let own_colors: Vec<Option<Color32>> = tags
+            .iter()
+            .map(|t| set.colors.get(&t.to_lowercase()).copied())
+            .collect();
 
         let mut dropped: Option<(Drag, usize)> = None;
         let mut remove = None;
         let mut move_to = None;
+        let mut recolor = None;
         let label = row(
             ui,
             |ui| {
-                ui.add(
-                    egui::Label::new(RichText::new(title).strong())
-                        .truncate()
-                        .sense(Sense::click()),
-                )
-                .on_hover_text("Right-click to rename, move or delete this group")
+                let mut text = RichText::new(title).strong();
+                if let Some(color) = group_color {
+                    text = text.color(color);
+                }
+                ui.add(egui::Label::new(text).truncate().sense(Sense::click()))
+                    .on_hover_text("Right-click to rename, color, move or delete this group")
             },
             |ui| {
                 for (i, tag) in tags.iter().enumerate() {
                     let coverage = coverage(selection, tag);
-                    let chip = widgets::toggle_chip(ui, tag, coverage);
+                    let chip = widgets::toggle_chip(ui, tag, coverage, colors[i]);
                     if chip.clicked() && coverage.is_some() {
                         *action = Some(Action::Toggle(tag.clone()));
                     }
@@ -646,6 +773,13 @@ impl TagSets {
                                 }
                             }
                         });
+                        ui.menu_button("Color", |ui| {
+                            if let Some(choice) =
+                                color_menu(ui, own_colors[i], "Use the group's color")
+                            {
+                                recolor = Some((tag.clone(), choice));
+                            }
+                        });
                     });
                 }
                 self.add_box(ui, g, vocab, &mut dropped, tags.len());
@@ -656,6 +790,11 @@ impl TagSets {
                 self.start_rename(Naming::Group(g));
             }
             let set = &mut self.sets[self.active];
+            ui.menu_button("Color", |ui| {
+                if let Some(choice) = color_menu(ui, group_color, "No color") {
+                    set.groups[g].color = choice;
+                }
+            });
             if ui
                 .add_enabled(g > 0, egui::Button::new("Move up"))
                 .clicked()
@@ -673,7 +812,7 @@ impl TagSets {
                     g + 1,
                     Group {
                         name: "New group".into(),
-                        tags: Vec::new(),
+                        ..Default::default()
                     },
                 );
                 if set.others_at > g {
@@ -702,6 +841,9 @@ impl TagSets {
         }
         if let Some((tag, j)) = move_to {
             set.place(&tag, j, usize::MAX);
+        }
+        if let Some((tag, color)) = recolor {
+            set.set_tag_color(&tag, color);
         }
     }
 
@@ -768,6 +910,7 @@ impl TagSets {
             .unwrap_or_default();
         let names = group_names(set);
         let (at, count) = (set.others_at.min(set.groups.len()), set.groups.len());
+        let colors: Vec<Option<Color32>> = others.iter().map(|(t, _)| self.color_of(t)).collect();
 
         let mut add_to = None;
         let label = row(
@@ -789,8 +932,8 @@ impl TagSets {
                 } else if others.is_empty() {
                     ui.label(RichText::new("None on the selected files.").weak());
                 }
-                for (tag, coverage) in &others {
-                    let chip = widgets::toggle_chip(ui, tag, Some(*coverage));
+                for ((tag, coverage), color) in others.iter().zip(&colors) {
+                    let chip = widgets::toggle_chip(ui, tag, Some(*coverage), *color);
                     if chip.clicked() {
                         *action = Some(Action::Toggle(tag.clone()));
                     }
@@ -1117,13 +1260,16 @@ mod tests {
                 Group {
                     name: "Hair".into(),
                     tags: strings(&["White hair", "Blue hair"]),
+                    color: Some(Color32::from_rgb(0xe3, 0xb3, 0x41)),
                 },
                 Group {
                     name: "Clothes".into(),
                     tags: strings(&["Blindfold", "Black dress"]),
+                    color: None,
                 },
             ],
             others_at: 0,
+            colors: HashMap::from([("blindfold".to_string(), Color32::from_rgb(1, 2, 255))]),
         }
     }
 
@@ -1134,7 +1280,10 @@ mod tests {
         nature.others_at = 1;
         let sets = vec![anime(), nature];
         let text = to_text(&sets);
-        assert!(text.contains("[Anime]\nfolder: D:\\Pictures\\Fanart\n== (other tags)\n== Hair\n"));
+        assert!(text.contains(
+            "[Anime]\nfolder: D:\\Pictures\\Fanart\n== (other tags)\n== Hair  #e3b341\n"
+        ));
+        assert!(text.contains("\nBlindfold  #0102ff\n"));
         assert_eq!(parse(&text), sets);
     }
 
@@ -1181,6 +1330,27 @@ mod tests {
 
         set.remove_group(0);
         assert_eq!(set.others_at, 0);
+    }
+
+    #[test]
+    fn colors_come_from_the_tag_or_its_group() {
+        let sets =
+            parse("[Art]\n== Hair  #e3b341\nWhite hair\nBlue hair #539BF5\nC#\n== #ff0000\nRed\n");
+        let set = &sets[0];
+        let yellow = Color32::from_rgb(0xe3, 0xb3, 0x41);
+        assert_eq!(set.groups[0].name, "Hair");
+        assert_eq!(set.color_of("white HAIR"), Some(yellow));
+        assert_eq!(
+            set.color_of("Blue hair"),
+            Some(Color32::from_rgb(0x53, 0x9b, 0xf5))
+        );
+        // Not a color: part of the name.
+        assert!(set.contains("C#"));
+        assert_eq!(set.color_of("C#"), Some(yellow));
+        // A group with a color and no name.
+        assert_eq!(set.groups[1].name, "");
+        assert_eq!(set.color_of("Red"), Some(Color32::from_rgb(0xff, 0, 0)));
+        assert_eq!(set.color_of("Smug"), None);
     }
 
     #[test]

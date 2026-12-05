@@ -91,6 +91,7 @@ Tag sets are your own lists of tags, arranged in groups, shown in a panel under 
 - **Click a tag** to add it to every selected file; click it again to take it off. A filled tag is on every selected file, an outlined one only on some.
 - **Build a set** with the **+** at the end of a group, by dragging tags to reorder them or into another group, and by right-clicking a group to rename, move or delete it. **Options → New set from this folder's tags** starts a set with every tag the open folder uses.
 - **Other tags** shows the selected files' tags that aren't in the set. Drag one onto a group to add it to the set.
+- **Colors:** right-click a group, or a tag, and pick a **Color**. A group's color goes to all its tags unless a tag has its own. Colored tags show in that color here and in the editor. **Edit as text** takes any other color as a hex code after the name, such as `White hair  #f0f0f0`.
 - **Tie a set to folders** with **Options → Use for "<folder>"**: opening that folder, or one inside it, switches to that set.
 - **Edit as text** (in **Options**) shows every set as plain text, to rearrange a lot at once, or to copy as a backup:
 

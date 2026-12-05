@@ -1568,6 +1568,7 @@ impl HeaderCrabApp {
                     single,
                     &self.tag_vocab,
                     8,
+                    &|tag| self.tag_sets.color_of(tag),
                 ) {
                     Some(ListEdit::Add(items)) => patch.add_tags = items,
                     Some(ListEdit::Remove(item)) => patch.remove_tags = vec![item],
@@ -1588,6 +1589,7 @@ impl HeaderCrabApp {
                     single,
                     &self.author_vocab,
                     4,
+                    &|_| None,
                 ) {
                     Some(ListEdit::Add(items)) => patch.add_authors = items,
                     Some(ListEdit::Remove(item)) => patch.remove_authors = vec![item],
