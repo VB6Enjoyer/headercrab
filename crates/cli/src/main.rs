@@ -64,6 +64,7 @@ enum Command {
     /// (see the README for every term)
     Find {
         /// The search; quote it so the shell passes it as one argument
+        #[arg(allow_hyphen_values = true)]
         query: String,
         #[arg(required = true)]
         files: Vec<PathBuf>,
