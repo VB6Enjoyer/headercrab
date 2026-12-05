@@ -1,0 +1,13 @@
+[package]
+name = "headercrab-backend-portable"
+description = "HeaderCrab backend that edits JPG and MP4 metadata directly in the file, in the same places Windows stores it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+headercrab-core.workspace = true
+quick-xml = "0.41.0"
+
+[target.'cfg(windows)'.dev-dependencies]
+headercrab-backend-windows.workspace = true

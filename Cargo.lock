@@ -1071,6 +1071,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "headercrab-backend-portable"
+version = "0.1.0"
+dependencies = [
+ "headercrab-backend-windows",
+ "headercrab-core",
+ "quick-xml",
+]
+
+[[package]]
 name = "headercrab-backend-windows"
 version = "0.1.0"
 dependencies = [

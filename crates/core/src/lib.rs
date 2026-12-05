@@ -1,8 +1,8 @@
 //! Core types for HeaderCrab: the metadata model, edits to it, and the
 //! trait every platform backend implements.
 //!
-//! Nothing in here touches files. Backends (Windows Property System,
-//! later a portable one for Linux) do the reading and writing.
+//! Nothing in here touches files. Backends (the Windows Property System,
+//! and a portable one for Linux) do the reading and writing.
 
 mod backend;
 mod error;
