@@ -148,6 +148,34 @@ impl Metadata {
         *list = renamed;
         changed
     }
+
+    /// Puts a list in a chosen order: items found in `order` (ignoring case)
+    /// follow its order, and items that aren't in it keep their own order
+    /// and go where `others_at` says: before `order[others_at]`, so 0 puts
+    /// them first and `order.len()` last. Returns whether anything moved.
+    pub fn sort_items(&mut self, field: ListField, order: &[String], others_at: usize) -> bool {
+        let rank: std::collections::HashMap<String, usize> = order
+            .iter()
+            .enumerate()
+            .map(|(i, item)| (item.to_lowercase(), i))
+            .rev() // the first of any duplicates wins
+            .collect();
+        // Known items before the others' place, the others, then the rest.
+        let key = |item: &String| match rank.get(&item.to_lowercase()) {
+            Some(&i) if i < others_at => (0, i),
+            Some(&i) => (2, i),
+            None => (1, 0),
+        };
+        let list = match field {
+            ListField::Tags => &mut self.tags,
+            ListField::Authors => &mut self.authors,
+        };
+        let mut sorted = list.clone();
+        sorted.sort_by_key(key); // stable: the others keep their order
+        let changed = sorted != *list;
+        *list = sorted;
+        changed
+    }
 }
 
 /// A set of edits. `None` leaves a field alone; an empty string or list
@@ -413,6 +441,59 @@ mod tests {
         assert!(m.rename_items(ListField::Tags, &strings(&["smug"]), None));
         assert_eq!(m.tags, strings(&["White hair"]));
         assert_eq!(m.list(ListField::Tags), ["White hair"]);
+    }
+
+    #[test]
+    fn sorting_follows_the_order_with_others_in_their_place() {
+        // A set ordered top to bottom: hair, then accessories, then clothes.
+        let order = strings(&["White hair", "Blue hair", "Blindfold", "Black dress"]);
+        let mut m = Metadata {
+            tags: strings(&[
+                "black dress",
+                "2B",
+                "Blindfold",
+                "NieR:Automata",
+                "White hair",
+            ]),
+            ..Default::default()
+        };
+        // Tags not in the order (the character, the series) go first...
+        assert!(m.sort_items(ListField::Tags, &order, 0));
+        assert_eq!(
+            m.tags,
+            strings(&[
+                "2B",
+                "NieR:Automata",
+                "White hair",
+                "Blindfold",
+                "black dress"
+            ])
+        );
+        assert!(!m.sort_items(ListField::Tags, &order, 0));
+
+        // ...or after the hair, or last.
+        m.sort_items(ListField::Tags, &order, 2);
+        assert_eq!(
+            m.tags,
+            strings(&[
+                "White hair",
+                "2B",
+                "NieR:Automata",
+                "Blindfold",
+                "black dress"
+            ])
+        );
+        m.sort_items(ListField::Tags, &order, order.len());
+        assert_eq!(
+            m.tags,
+            strings(&[
+                "White hair",
+                "Blindfold",
+                "black dress",
+                "2B",
+                "NieR:Automata"
+            ])
+        );
     }
 
     #[test]
