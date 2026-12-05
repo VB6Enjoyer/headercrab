@@ -5,13 +5,16 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod file_ops;
 mod history;
 mod images;
 mod library;
 mod platform;
 mod preview;
 mod scan;
+mod sorting;
 mod suggest;
+mod tag_sets;
 mod tags;
 mod widgets;
 mod worker;

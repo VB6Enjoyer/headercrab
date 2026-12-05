@@ -1,6 +1,7 @@
 //! Finding the JPG and MP4 files to show.
 
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use headercrab_core::MediaKind;
 
@@ -11,10 +12,12 @@ pub struct FileEntry {
     /// subfolders are included.
     pub label: String,
     pub kind: MediaKind,
+    pub modified: Option<SystemTime>,
+    pub size: u64,
 }
 
 impl FileEntry {
-    fn new(path: PathBuf, root: Option<&Path>) -> Option<Self> {
+    fn new(path: PathBuf, root: Option<&Path>, info: Option<std::fs::Metadata>) -> Option<Self> {
         let kind = MediaKind::from_path(&path)?;
         let name = path.file_name()?.to_string_lossy().into_owned();
         // Skip HeaderCrab's own temporary copies if a crash left one.
@@ -25,7 +28,13 @@ impl FileEntry {
             .and_then(|root| path.strip_prefix(root).ok())
             .map(|rel| rel.to_string_lossy().into_owned())
             .unwrap_or(name);
-        Some(FileEntry { path, label, kind })
+        Some(FileEntry {
+            path,
+            label,
+            kind,
+            modified: info.as_ref().and_then(|i| i.modified().ok()),
+            size: info.map_or(0, |i| i.len()),
+        })
     }
 }
 
@@ -49,7 +58,11 @@ pub fn scan_folder(folder: &Path, recursive: bool) -> std::io::Result<Vec<FileEn
                 if recursive {
                     pending.push(entry.path());
                 }
-            } else if let Some(file) = FileEntry::new(entry.path(), recursive.then_some(folder)) {
+            } else if let Some(file) = FileEntry::new(
+                entry.path(),
+                recursive.then_some(folder),
+                entry.metadata().ok(),
+            ) {
                 files.push(file);
             }
         }
@@ -63,7 +76,10 @@ pub fn from_paths(paths: impl IntoIterator<Item = PathBuf>) -> Vec<FileEntry> {
     let mut files: Vec<FileEntry> = paths
         .into_iter()
         .filter(|p| p.is_file())
-        .filter_map(|p| FileEntry::new(p, None))
+        .filter_map(|p| {
+            let info = std::fs::metadata(&p).ok();
+            FileEntry::new(p, None, info)
+        })
         .collect();
     sort(&mut files);
     files.dedup_by(|a, b| a.path == b.path);

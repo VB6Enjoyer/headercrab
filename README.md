@@ -37,7 +37,7 @@ On Linux, video previews use `ffmpegthumbnailer` or `ffmpeg` if one is installed
 
 Run `headercrab-gui`, then open a folder (**Open folder…**, Ctrl+O, or drag a folder or files onto the window). You can also pass a folder or file when starting it: `headercrab-gui D:\Pictures\Fanart`.
 
-- **File list** (left): click to select, Ctrl+click to add or remove, Shift+click for a range. Arrow keys, Page Up/Down and Home/End move through the list; Ctrl+A selects everything. Type in the filter box to search by name, tag, author, title or subject, or with the terms under [Searching](#searching). Tick **Include subfolders** to list files in subfolders too.
+- **File list** (left): click to select, Ctrl+click to add or remove, Shift+click for a range. Arrow keys, Page Up/Down and Home/End move through the list; Ctrl+A selects everything. Type in the filter box to search by name, tag, author, title or subject, or with the terms under [Searching](#searching). Tick **Include subfolders** to list files in subfolders too. **Sort by** above the list orders it by name, date modified, size, type, rating, title, subject, authors or number of tags, and the button beside it reverses the order; the value it sorts by shows faintly beside each name. Names sort the way Explorer sorts them, so `konata_2` comes before `konata_10`. The order updates when you choose it and when the folder finishes loading, not while you edit, so files don't jump away as you tag them. **Refresh** (F5) looks at the folder again after files were added, deleted or changed elsewhere, such as in Explorer: it keeps your unsaved edits, and for a file changed on disk keeps the fields you edited and takes the rest from the file.
 - **Preview** (centre): fits the pane; scroll to zoom, drag to pan, double-click to switch between fit and 100%. Videos show a still frame; **Open in player** plays them in your default player.
 - **Editor** (right): edit Title, Rating, Tags, Authors, Subject and Comments. Comments can hold several lines and any language, including Japanese. Type a tag or author and press Enter or a comma to add it; drag tags to reorder them; click × to remove one.
 
@@ -84,13 +84,41 @@ HeaderCrab keeps a list of the files it has read in a small database, updated wh
 
 Changes count as normal edits: they show as unsaved until you press **Save**, and Ctrl+Z undoes the whole rename at once.
 
+### Tag sets
+
+Tag sets are your own lists of tags, arranged in groups, shown in a panel under the preview (**Tag sets** in the toolbar, or Ctrl+Shift+T). Make one set for each kind of picture: one for drawings with groups such as *Series*, *Characters*, *Hair* and *Clothes*, another for nature photos with *Landscape* and *Weather*. Each set is a tab.
+
+- **Click a tag** to add it to every selected file; click it again to take it off. A filled tag is on every selected file, an outlined one only on some.
+- **Build a set** with the **+** at the end of a group, by dragging tags to reorder them or into another group, and by right-clicking a group to rename, move or delete it. **Options → New set from this folder's tags** starts a set with every tag the open folder uses.
+- **Other tags** shows the selected files' tags that aren't in the set. Drag one onto a group to add it to the set.
+- **Colors:** right-click a group, or a tag, and pick a **Color**. A group's color goes to all its tags unless a tag has its own. Colored tags show in that color here and in the editor. **Edit as text** takes any other color as a hex code after the name, such as `White hair  #f0f0f0`.
+- **Tie a set to folders** with **Options → Use for "<folder>"**: opening that folder, or one inside it, switches to that set.
+- **Edit as text** (in **Options**) shows every set as plain text, to rearrange a lot at once, or to copy as a backup:
+
+  ```text
+  [Drawings]
+  folder: D:\Pictures\Fanart
+  == (other tags)
+  == Hair
+  White hair
+  Blue hair
+  == Accessories
+  Blindfold
+  == Clothes
+  Black dress
+  ```
+
+**Sort tags** puts the selected files' tags in the set's order: group by group, top to bottom. Tags that aren't in the set (a character's name, say) keep their order and go where the **Other tags** row is. It starts at the top, so "Black dress; 2B; Blindfold; White hair" becomes "2B; White hair; Blindfold; Black dress". Right-click the row to move it down. Tick **Keep sorted** to sort a file's tags every time you add one. Sorting is an edit like any other: save to write it, Ctrl+Z to undo it.
+
 ### Keyboard shortcuts
 
 | Keys | Action |
 |---|---|
 | Ctrl+O | Open a folder |
 | Ctrl+Shift+F | Search all folders |
+| Ctrl+Shift+T | Show or hide the tag sets panel |
 | Ctrl+S | Save every changed file |
+| F5 | Refresh the list: pick up files added, deleted or changed elsewhere |
 | Ctrl+Z / Ctrl+Y | Undo / redo |
 | Ctrl+C, Ctrl+V, Ctrl+Shift+V | Copy metadata, paste it, add the copied tags |
 | ↑ ↓, Page Up/Down, Home/End | Move through the list (with Shift: extend the selection) |

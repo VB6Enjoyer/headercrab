@@ -54,6 +54,7 @@ pub fn input_id(id: Id) -> Id {
 /// selected files but not all) are drawn faded, with a "+" to add them to
 /// every selected file. Typing offers matching names from `vocab`; with the
 /// box empty, up to `suggest_count` frequently used names are offered below.
+/// `color_of` gives a chip its color (from the tag sets), if it has one.
 #[allow(clippy::too_many_arguments)]
 pub fn chip_list(
     ui: &mut egui::Ui,
@@ -64,6 +65,7 @@ pub fn chip_list(
     allow_reorder: bool,
     vocab: &Vocabulary,
     suggest_count: usize,
+    color_of: &dyn Fn(&str) -> Option<Color32>,
 ) -> Option<ListEdit> {
     let mut edit = None;
     let accent = ui.visuals().selection.bg_fill;
@@ -74,8 +76,10 @@ pub fn chip_list(
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
         for (index, item) in list.common.iter().enumerate() {
-            let fill = accent.gamma_multiply(0.35);
-            let (click, response) = chip(ui, item, fill, Stroke::NONE, false, allow_reorder);
+            let color = color_of(item);
+            let fill = color.unwrap_or(accent.gamma_multiply(0.35));
+            let ink = color.map(ink_on);
+            let (click, response) = chip(ui, item, fill, Stroke::NONE, ink, false, allow_reorder);
             if click == ChipClick::Remove {
                 edit = Some(ListEdit::Remove(item.clone()));
             }
@@ -86,8 +90,9 @@ pub fn chip_list(
             }
         }
         for item in &list.partial {
-            let stroke = Stroke::new(1.0, ui.visuals().weak_text_color());
-            match chip(ui, item, Color32::TRANSPARENT, stroke, true, false).0 {
+            let border = color_of(item).unwrap_or(ui.visuals().weak_text_color());
+            let stroke = Stroke::new(1.0, border);
+            match chip(ui, item, Color32::TRANSPARENT, stroke, None, true, false).0 {
                 ChipClick::Remove => edit = Some(ListEdit::Remove(item.clone())),
                 ChipClick::Add => edit = Some(ListEdit::Add(vec![item.clone()])),
                 ChipClick::None => {}
@@ -210,6 +215,136 @@ pub fn completing_text(
     output.text_edit.response.response.changed() || output.accepted.is_some()
 }
 
+/// A one-line box for a single name that offers matches from `vocab` as you
+/// type. Returns the box's response, and whether a suggestion was just
+/// picked (the box then holds it).
+pub fn completing_input(
+    ui: &mut egui::Ui,
+    id: Id,
+    text: &mut String,
+    hint: &str,
+    vocab: &Vocabulary,
+    width: f32,
+) -> (egui::Response, bool) {
+    let output = egui::CompletionPopup::new(id)
+        .word_boundary(|_| false)
+        .align(egui::RectAlign::BOTTOM_START)
+        .show(
+            ui,
+            egui::TextEdit::singleline(text)
+                .hint_text(hint)
+                .desired_width(width),
+            |query| {
+                let typed = query.text.trim();
+                if typed.is_empty() {
+                    return Vec::new();
+                }
+                // What was typed comes first, so Enter without picking keeps it.
+                let first = vocab.known(typed).unwrap_or(typed).to_string();
+                let others = vocab.matches(typed, |name| same_name(name, &first), 8);
+                if others.is_empty() {
+                    return Vec::new();
+                }
+                std::iter::once(egui::Suggestion::new(first))
+                    .chain(others.into_iter().map(egui::Suggestion::new))
+                    .collect()
+            },
+        );
+    let accepted = output.accepted.is_some();
+    (output.text_edit.response.response, accepted)
+}
+
+/// How many of the selected files have a tag.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Coverage {
+    All,
+    Part,
+    Absent,
+}
+
+/// A tag in a tag set, to click on or off: filled when every selected file
+/// has it, outlined when some do, plain when none do. `None`: nothing is
+/// selected. `color` is the tag's own color (blue if it has none). Can be
+/// dragged.
+pub fn toggle_chip(
+    ui: &mut egui::Ui,
+    text: &str,
+    coverage: Option<Coverage>,
+    color: Option<Color32>,
+) -> egui::Response {
+    let visuals = ui.visuals().clone();
+    let accent = visuals.selection.bg_fill;
+    let border = visuals.widgets.noninteractive.bg_stroke.color;
+    let (fill, stroke, color) = match (coverage, color) {
+        (Some(Coverage::All), Some(c)) => (c, Stroke::NONE, ink_on(c)),
+        (Some(Coverage::All), None) => (
+            accent.gamma_multiply(0.7),
+            Stroke::NONE,
+            visuals.strong_text_color(),
+        ),
+        (Some(Coverage::Part), c) => {
+            let c = c.unwrap_or(accent);
+            (
+                c.gamma_multiply(0.18),
+                Stroke::new(1.5, c),
+                visuals.text_color(),
+            )
+        }
+        (_, Some(c)) => (
+            visuals.faint_bg_color,
+            Stroke::new(1.0, c.gamma_multiply(0.8)),
+            visuals.text_color(),
+        ),
+        (_, None) => (
+            visuals.faint_bg_color,
+            Stroke::new(1.0, border),
+            visuals.text_color(),
+        ),
+    };
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let galley = ui.painter().layout_no_wrap(text.to_string(), font, color);
+    let pad = Vec2::new(7.0, 2.0);
+    let (rect, response) =
+        ui.allocate_exact_size(galley.size() + pad * 2.0, Sense::click_and_drag());
+    let stroke = if response.hovered() && coverage.is_some() {
+        Stroke::new(1.0, visuals.strong_text_color())
+    } else {
+        stroke
+    };
+    let painter = ui.painter();
+    painter.rect(
+        rect,
+        CornerRadius::same(6),
+        fill,
+        stroke,
+        egui::StrokeKind::Inside,
+    );
+    painter.galley(rect.min + pad, galley, color);
+    let tip = match coverage {
+        Some(Coverage::All) => "On every selected file: click to remove it from them",
+        Some(Coverage::Part) => "On some of the selected files: click to add it to all of them",
+        Some(Coverage::Absent) => "Click to add it to the selected files",
+        None => "Select files to add or remove this tag",
+    };
+    let response = response.on_hover_text(tip);
+    if coverage.is_some() {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    }
+}
+
+/// Black or white, whichever reads better on `color`.
+pub fn ink_on(color: Color32) -> Color32 {
+    let [r, g, b, _] = color.to_array();
+    let luma = 0.299 * f32::from(r) + 0.587 * f32::from(g) + 0.114 * f32::from(b);
+    if luma > 150.0 {
+        Color32::from_gray(20)
+    } else {
+        Color32::WHITE
+    }
+}
+
 /// Tags and authors are compared ignoring case, as Windows search does.
 fn same_name(a: &str, b: &str) -> bool {
     a.to_lowercase() == b.to_lowercase()
@@ -225,22 +360,25 @@ enum ChipClick {
 /// Draws one chip as a single widget of known size, so a row of them wraps
 /// instead of widening the panel. `partial` chips are faded and get a "+"
 /// (add to every selected file) besides the "×". `draggable` chips can be
-/// dragged to reorder them.
+/// dragged to reorder them. `ink` is the text color on a colored chip.
 fn chip(
     ui: &mut egui::Ui,
     text: &str,
     fill: Color32,
     stroke: Stroke,
+    ink: Option<Color32>,
     partial: bool,
     draggable: bool,
 ) -> (ChipClick, egui::Response) {
     let font = egui::TextStyle::Body.resolve(ui.style());
-    let text_color = if partial {
-        ui.visuals().weak_text_color()
-    } else {
-        ui.visuals().text_color()
+    let text_color = match ink {
+        Some(ink) => ink,
+        None if partial => ui.visuals().weak_text_color(),
+        None => ui.visuals().text_color(),
     };
-    let weak = ui.visuals().weak_text_color();
+    let weak = ink.map_or(ui.visuals().weak_text_color(), |ink| {
+        ink.gamma_multiply(0.7)
+    });
     let painter = ui.painter();
     let label = painter.layout_no_wrap(text.to_string(), font.clone(), text_color);
     let cross = painter.layout_no_wrap("×".into(), font.clone(), weak);
@@ -298,7 +436,7 @@ fn chip(
         egui::StrokeKind::Inside,
     );
     painter.galley(label_pos, label, text_color);
-    let highlight = ui.visuals().strong_text_color();
+    let highlight = ink.unwrap_or(ui.visuals().strong_text_color());
     if let (Some(plus), Some(r)) = (plus, plus_rect) {
         painter.galley(r.min, plus, if over_plus { highlight } else { weak });
     }

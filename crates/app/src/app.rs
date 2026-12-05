@@ -3,14 +3,15 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use eframe::egui::{
     self, Align, Align2, Color32, FontId, Id, Key, Layout, Modifiers, RichText, Sense,
     TextureHandle, TextureOptions, Vec2, ViewportCommand,
 };
 use headercrab_core::{
-    Field, ListField, MediaKind, Metadata, MetadataPatch, Query, Shared, Summary, WriteOptions,
+    Field, ListField, ListSummary, MediaKind, Metadata, MetadataPatch, Query, Shared, Summary,
+    WriteOptions,
 };
 
 use crate::history::{Change, History};
@@ -20,7 +21,9 @@ use crate::library::Library;
 use crate::platform;
 use crate::preview::PreviewView;
 use crate::scan::{self, FileEntry};
+use crate::sorting::{self, Sort, SortBy};
 use crate::suggest::Vocabulary;
+use crate::tag_sets::{self, TagSets};
 use crate::tags::{Rename, TagManager};
 use crate::widgets::{self, ListEdit};
 use crate::worker::{MetadataWorker, Response};
@@ -115,6 +118,9 @@ pub struct HeaderCrabApp {
     files: Vec<FileEntry>,
     known: HashSet<PathBuf>,
     filter: String,
+    sort: Sort,
+    /// Indices into `files` in sorted order, filtered or not.
+    order: Vec<usize>,
     /// Indices into `files` that pass the filter, in display order.
     view: Vec<usize>,
     selected: BTreeSet<usize>,
@@ -130,6 +136,8 @@ pub struct HeaderCrabApp {
     /// Edited, unsaved metadata. Only present while it differs from `saved`.
     drafts: HashMap<PathBuf, Metadata>,
     saving: HashSet<PathBuf>,
+    /// Files whose metadata has been asked for and hasn't arrived yet.
+    reading: HashSet<PathBuf>,
     /// Files saved since the current batch of saves began, for the status line.
     saved_batch: usize,
 
@@ -150,6 +158,7 @@ pub struct HeaderCrabApp {
     /// The folder's tags or authors changed; recount them for suggestions.
     vocab_dirty: bool,
     tag_manager: TagManager,
+    tag_sets: TagSets,
     library: Library,
 
     status: Option<Status>,
@@ -171,6 +180,16 @@ impl HeaderCrabApp {
             recursive: flag("recursive", false),
             last_folder: get("last_folder").map(PathBuf::from),
         };
+        let mut tag_sets =
+            TagSets::from_storage(get("tag_sets").as_deref(), get("tag_set_active").as_deref());
+        tag_sets.shown = flag("tag_sets_shown", true);
+        tag_sets.keep_sorted = flag("keep_tags_sorted", false);
+        let sort = Sort {
+            by: get("sort_by")
+                .and_then(|key| SortBy::from_key(&key))
+                .unwrap_or(SortBy::Name),
+            descending: flag("sort_descending", false),
+        };
 
         let mut app = HeaderCrabApp {
             meta: MetadataWorker::start(cc.egui_ctx.clone()),
@@ -180,6 +199,8 @@ impl HeaderCrabApp {
             files: Vec::new(),
             known: HashSet::new(),
             filter: String::new(),
+            sort,
+            order: Vec::new(),
             view: Vec::new(),
             selected: BTreeSet::new(),
             anchor: None,
@@ -190,6 +211,7 @@ impl HeaderCrabApp {
             load_errors: HashMap::new(),
             drafts: HashMap::new(),
             saving: HashSet::new(),
+            reading: HashSet::new(),
             saved_batch: 0,
             previews: HashMap::new(),
             preview_errors: HashMap::new(),
@@ -205,6 +227,7 @@ impl HeaderCrabApp {
             subject_vocab: Vocabulary::from_storage(&get("subject_history").unwrap_or_default()),
             vocab_dirty: false,
             tag_manager: TagManager::default(),
+            tag_sets,
             library: Library::start(
                 cc.egui_ctx.clone(),
                 eframe::storage_dir("HeaderCrab").map(|dir| dir.join("library.sqlite")),
@@ -262,6 +285,7 @@ impl HeaderCrabApp {
         if let Source::Folder(folder) = &source {
             let present = files.iter().map(|f| f.path.clone()).collect();
             self.library.prune(folder, self.settings.recursive, present);
+            self.tag_sets.choose_for_folder(folder);
         }
         self.meta.new_generation();
         self.source = source;
@@ -269,6 +293,7 @@ impl HeaderCrabApp {
         self.files = files;
         self.saved.clear();
         self.load_errors.clear();
+        self.reading.clear();
         self.drafts.clear();
         self.previews.clear();
         self.preview_errors.clear();
@@ -281,10 +306,15 @@ impl HeaderCrabApp {
         self.anchor = None;
         self.focus = None;
         self.title_dirty = true;
-        self.rebuild_view();
+        self.resort();
 
-        for file in &self.files {
-            self.meta.read(file.path.clone(), false);
+        for path in self
+            .files
+            .iter()
+            .map(|f| f.path.clone())
+            .collect::<Vec<_>>()
+        {
+            self.read_metadata(path, false);
         }
         if let Some(&first) = self.view.first() {
             self.select_only(first);
@@ -304,6 +334,123 @@ impl HeaderCrabApp {
         }
     }
 
+    fn read_metadata(&mut self, path: PathBuf, urgent: bool) {
+        self.reading.insert(path.clone());
+        self.meta.read(path, urgent);
+    }
+
+    /// Looks at the folder again (F5): adds new files, drops ones that are
+    /// gone, and re-reads ones changed on disk, keeping unsaved edits.
+    fn refresh(&mut self) {
+        let files = match &self.source {
+            Source::Nothing => return,
+            Source::Folder(folder) => match scan::scan_folder(folder, self.settings.recursive) {
+                Ok(files) => files,
+                Err(err) => {
+                    let message = format!("Couldn't read {}: {err}", folder.display());
+                    self.set_status(message, true);
+                    return;
+                }
+            },
+            Source::Files => scan::from_paths(self.files.iter().map(|f| f.path.clone())),
+        };
+        let before: HashMap<PathBuf, (Option<SystemTime>, u64)> = self
+            .files
+            .iter()
+            .map(|f| (f.path.clone(), (f.modified, f.size)))
+            .collect();
+        let mut added = 0;
+        let mut changed = Vec::new();
+        for file in &files {
+            match before.get(&file.path) {
+                None => {
+                    added += 1;
+                    changed.push(file.path.clone());
+                }
+                Some(&stat) if stat != (file.modified, file.size) => {
+                    changed.push(file.path.clone());
+                }
+                Some(_) => {}
+            }
+        }
+        if let Source::Folder(folder) = &self.source {
+            let present = files.iter().map(|f| f.path.clone()).collect();
+            self.library.prune(folder, self.settings.recursive, present);
+        }
+        let (gone, lost_edits) = self.set_files(files);
+        for path in changed {
+            self.previews.remove(&path);
+            self.preview_errors.remove(&path);
+            self.load_errors.remove(&path);
+            if !self.saving.contains(&path) {
+                self.read_metadata(path, false);
+            }
+        }
+        self.preview_focus = None;
+        self.editor_for.clear();
+
+        let mut parts = Vec::new();
+        if added > 0 {
+            parts.push(format!("{added} new"));
+        }
+        if gone > 0 {
+            parts.push(format!("{gone} gone"));
+        }
+        let mut text = if parts.is_empty() {
+            "Refreshed: no files added or removed.".to_string()
+        } else {
+            format!("Refreshed: {}.", parts.join(", "))
+        };
+        if lost_edits > 0 {
+            text.push_str(&format!(
+                " {lost_edits} of the files gone had unsaved changes, which were dropped."
+            ));
+        }
+        self.set_status(text, lost_edits > 0);
+    }
+
+    /// Replaces the list of files, keeping the selection and everything known
+    /// about files still in it. Returns how many files left the list, and
+    /// how many of those had unsaved changes.
+    fn set_files(&mut self, files: Vec<FileEntry>) -> (usize, usize) {
+        let path_of = |i: usize| self.files.get(i).map(|f| f.path.clone());
+        let selected: HashSet<PathBuf> = self.selected.iter().filter_map(|&i| path_of(i)).collect();
+        let focus = self.focus.and_then(path_of);
+        let anchor = self.anchor.and_then(path_of);
+
+        let present: HashSet<PathBuf> = files.iter().map(|f| f.path.clone()).collect();
+        let gone = self.known.difference(&present).count();
+        let lost_edits = self.drafts.keys().filter(|p| !present.contains(*p)).count();
+        self.saved.retain(|p, _| present.contains(p));
+        self.drafts.retain(|p, _| present.contains(p));
+        self.load_errors.retain(|p, _| present.contains(p));
+        self.reading.retain(|p| present.contains(p));
+        self.previews.retain(|p, _| present.contains(p));
+        self.preview_errors.retain(|p, _| present.contains(p));
+        self.known = present;
+        self.files = files;
+
+        let index_of: HashMap<&PathBuf, usize> = self
+            .files
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (&f.path, i))
+            .collect();
+        self.selected = selected
+            .iter()
+            .filter_map(|p| index_of.get(p).copied())
+            .collect();
+        self.focus = focus.and_then(|p| index_of.get(&p).copied());
+        self.anchor = anchor.and_then(|p| index_of.get(&p).copied());
+        self.vocab_dirty = true;
+        self.title_dirty = true;
+        self.resort();
+        if self.focus.is_none() {
+            self.focus = self.selected.iter().next().copied();
+        }
+        (gone, lost_edits)
+    }
+
     fn rescan(&mut self) {
         if let Source::Folder(folder) = &self.source {
             let folder = folder.clone();
@@ -313,10 +460,25 @@ impl HeaderCrabApp {
 
     // ----- Selection -----
 
+    /// Puts the files in the chosen order. Done when the order is chosen and
+    /// when files finish loading, not on every edit, so files don't jump
+    /// around while you work on them.
+    fn resort(&mut self) {
+        let (drafts, saved) = (&self.drafts, &self.saved);
+        self.order = sorting::order(&self.files, self.sort, |path| {
+            drafts.get(path).or_else(|| saved.get(path))
+        });
+        self.rebuild_view();
+        self.scroll_to_focus = true;
+    }
+
     fn rebuild_view(&mut self) {
         let query = Query::parse(&self.filter);
         let empty = Metadata::default();
-        self.view = (0..self.files.len())
+        self.view = self
+            .order
+            .iter()
+            .copied()
             .filter(|&i| {
                 if query.is_empty() {
                     return true;
@@ -417,6 +579,12 @@ impl HeaderCrabApp {
 
     fn apply_as(&mut self, patch: &MetadataPatch, label: String) {
         let paths = self.selected_paths();
+        // With "Keep sorted" on, added tags go to their place in the tag set.
+        let sort_order = self
+            .tag_sets
+            .active()
+            .filter(|_| self.tag_sets.keep_sorted && !patch.add_tags.is_empty())
+            .map(|set| set.order());
         let mut changes = Vec::new();
         for path in &paths {
             let Some(before) = self.current(path).cloned() else {
@@ -426,6 +594,9 @@ impl HeaderCrabApp {
             if let Err(err) = after.apply(patch) {
                 self.set_status(err.to_string(), true);
                 break;
+            }
+            if let Some((order, others_at)) = &sort_order {
+                after.sort_items(ListField::Tags, order, *others_at);
             }
             if after != before {
                 self.set_current(path, after.clone());
@@ -636,6 +807,127 @@ impl HeaderCrabApp {
         );
     }
 
+    /// The tags of the selected files, once all of them have been read.
+    fn selected_tags(&self) -> Option<ListSummary> {
+        let paths = self.selected_paths();
+        let metas: Vec<&Metadata> = paths.iter().filter_map(|p| self.current(p)).collect();
+        if metas.len() < paths.len() {
+            return None;
+        }
+        Summary::of(&metas).map(|s| s.tags)
+    }
+
+    fn tag_set_action(&mut self, action: tag_sets::Action, selection: Option<&ListSummary>) {
+        match action {
+            tag_sets::Action::Toggle(tag) => {
+                let on_all = selection.is_some_and(|s| {
+                    s.common
+                        .iter()
+                        .any(|t| t.to_lowercase() == tag.to_lowercase())
+                });
+                let patch = if on_all {
+                    MetadataPatch {
+                        remove_tags: vec![tag],
+                        ..Default::default()
+                    }
+                } else {
+                    MetadataPatch {
+                        add_tags: vec![tag],
+                        ..Default::default()
+                    }
+                };
+                self.apply(&patch);
+            }
+            tag_sets::Action::Sort => self.sort_selected_tags(),
+            tag_sets::Action::StartFromFolder => {
+                let Source::Folder(folder) = &self.source else {
+                    return;
+                };
+                let name = folder
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "Tags".into());
+                // Every tag in the folder, most used first, in its most used spelling.
+                let mut counts: HashMap<String, HashMap<String, usize>> = HashMap::new();
+                for file in &self.files {
+                    for tag in self.current(&file.path).map_or(&[][..], |m| &m.tags) {
+                        *counts
+                            .entry(tag.to_lowercase())
+                            .or_default()
+                            .entry(tag.clone())
+                            .or_default() += 1;
+                    }
+                }
+                let mut tags: Vec<(String, usize)> = counts
+                    .into_values()
+                    .map(|spellings| {
+                        let total = spellings.values().sum();
+                        let shown = spellings
+                            .into_iter()
+                            .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0)))
+                            .map(|(s, _)| s)
+                            .unwrap_or_default();
+                        (shown, total)
+                    })
+                    .collect();
+                tags.sort_by(|a, b| {
+                    b.1.cmp(&a.1)
+                        .then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase()))
+                });
+                let count = tags.len();
+                self.tag_sets
+                    .add_set(&name, tags.into_iter().map(|(t, _)| t).collect());
+                self.set_status(
+                    format!(
+                        "New tag set \"{name}\" with {count} tag{}. Right-click a group to rename it or add more.",
+                        plural(count)
+                    ),
+                    false,
+                );
+            }
+        }
+    }
+
+    /// Puts the selected files' tags in the tag set's order, as one undo step.
+    fn sort_selected_tags(&mut self) {
+        let Some((order, others_at)) = self.tag_sets.active().map(|s| s.order()) else {
+            return;
+        };
+        let mut changes = Vec::new();
+        for path in self.selected_paths() {
+            let Some(before) = self.current(&path).cloned() else {
+                continue;
+            };
+            let mut after = before.clone();
+            if after.sort_items(ListField::Tags, &order, others_at) {
+                self.set_current(&path, after.clone());
+                changes.push(Change {
+                    path,
+                    before,
+                    after,
+                });
+            }
+        }
+        let count = changes.len();
+        if count == 0 {
+            self.set_status("The tags are already in order.".into(), false);
+            return;
+        }
+        self.history.record(
+            format!("Sort tags of {count} file{}", plural(count)),
+            changes,
+            None,
+        );
+        self.metadata_changed();
+        self.set_status(
+            format!(
+                "Sorted the tags of {count} file{}. Save to write them.",
+                plural(count)
+            ),
+            false,
+        );
+    }
+
     /// Recounts the tags and authors used in the open folder, for suggestions.
     fn update_vocabulary(&mut self) {
         if !self.vocab_dirty {
@@ -719,13 +1011,29 @@ impl HeaderCrabApp {
         while let Some(response) = self.meta.try_recv() {
             match response {
                 Response::Loaded(path, result) => {
+                    self.reading.remove(&path);
                     if !self.known.contains(&path) {
                         continue;
                     }
                     match result {
                         Ok(metadata) => {
                             indexed.push((path.clone(), metadata.clone()));
-                            self.saved.insert(path, metadata);
+                            // Changed on disk while edited here: keep the
+                            // fields edited here, take the rest from disk.
+                            let rebased = match (self.drafts.get(&path), self.saved.get(&path)) {
+                                (Some(draft), Some(old)) if *old != metadata => {
+                                    let mut rebased = metadata.clone();
+                                    for field in draft.changed_fields(old) {
+                                        rebased.copy_field(draft, field);
+                                    }
+                                    Some(rebased)
+                                }
+                                _ => None,
+                            };
+                            self.saved.insert(path.clone(), metadata);
+                            if let Some(rebased) = rebased {
+                                self.set_current(&path, rebased);
+                            }
                             self.vocab_dirty = true;
                             loaded = true;
                         }
@@ -758,6 +1066,10 @@ impl HeaderCrabApp {
         // Files read just now may match the filter (or stop matching it).
         if loaded && !self.filter.trim().is_empty() {
             self.rebuild_view();
+        }
+        // Sorting by metadata waits for every file to be read.
+        if loaded && self.sort.by.needs_metadata() && self.reading.is_empty() {
+            self.resort();
         }
         if finished && self.saving.is_empty() && !self.status.as_ref().is_some_and(|s| s.error) {
             let n = self.saved_batch;
@@ -837,7 +1149,7 @@ impl HeaderCrabApp {
         // Make sure the focused file's metadata is read soon.
         let focused = self.files[self.view[pos]].path.clone();
         if !self.saved.contains_key(&focused) && !self.load_errors.contains_key(&focused) {
-            self.meta.read(focused, true);
+            self.read_metadata(focused, true);
         }
     }
 
@@ -889,11 +1201,17 @@ impl HeaderCrabApp {
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::S)) {
             self.save_all();
         }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F5)) {
+            self.refresh();
+        }
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::O)) {
             self.pick_folder();
         }
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::F)) {
             self.library.show_window();
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::T)) {
+            self.tag_sets.shown = !self.tag_sets.shown;
         }
 
         let focused = ctx.memory(|m| m.focused());
@@ -1069,6 +1387,14 @@ impl HeaderCrabApp {
             if ui.button("Open folder…").on_hover_text("Ctrl+O").clicked() {
                 self.pick_folder();
             }
+            let can_refresh = !matches!(self.source, Source::Nothing);
+            if ui
+                .add_enabled(can_refresh, egui::Button::new("Refresh"))
+                .on_hover_text("Look for new, deleted and changed files (F5)")
+                .clicked()
+            {
+                self.refresh();
+            }
             if ui
                 .checkbox(&mut self.settings.recursive, "Include subfolders")
                 .changed()
@@ -1102,6 +1428,8 @@ impl HeaderCrabApp {
                     self.library.show_window();
                 }
             });
+            ui.toggle_value(&mut self.tag_sets.shown, "Tag sets")
+                .on_hover_text("Show or hide the tag sets panel (Ctrl+Shift+T)");
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.menu_button("Settings", |ui| {
@@ -1130,10 +1458,7 @@ impl HeaderCrabApp {
 
     fn status_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            let loading = self
-                .files
-                .len()
-                .saturating_sub(self.saved.len() + self.load_errors.len());
+            let loading = self.reading.len();
             let mut parts = vec![format!(
                 "{} file{}",
                 self.files.len(),
@@ -1188,6 +1513,7 @@ impl HeaderCrabApp {
             return;
         }
 
+        self.sort_bar(ui);
         let row_step = ROW_HEIGHT + ui.spacing().item_spacing.y;
         let mut scroll = egui::ScrollArea::vertical().auto_shrink(false);
         if self.scroll_to_focus {
@@ -1206,6 +1532,7 @@ impl HeaderCrabApp {
             }
         }
 
+        let now = SystemTime::now();
         let mut clicked: Option<(usize, Modifiers)> = None;
         let mut rows_shown: Vec<(usize, egui::Response)> = Vec::new();
         // Also take the modifiers carried by this frame's click events: a quick
@@ -1281,9 +1608,32 @@ impl HeaderCrabApp {
                         Color32::from_rgb(0xF2, 0xB0, 0x1E),
                     );
                 }
+                // The value the list is sorted by, faint, at the right.
+                let mut right = rect.right() - 6.0 - stars_width;
+                let value = sorting::shown_value(self.sort.by, file, self.current(&file.path), now);
+                if let Some(value) = value {
+                    let galley = painter.layout_no_wrap(
+                        value,
+                        FontId::proportional(12.0),
+                        visuals.weak_text_color(),
+                    );
+                    let width = galley.size().x.min(rect.width() * 0.45);
+                    let left = right - width;
+                    let clip = egui::Rect::from_min_max(
+                        egui::pos2(left, rect.top()),
+                        egui::pos2(right, rect.bottom()),
+                    );
+                    let y = rect.center().y - galley.size().y / 2.0;
+                    ui.painter_at(clip).galley(
+                        egui::pos2(left, y),
+                        galley,
+                        visuals.weak_text_color(),
+                    );
+                    right = left - 8.0;
+                }
                 let text_clip = egui::Rect::from_min_max(
                     egui::pos2(x, rect.top()),
-                    egui::pos2(rect.right() - 6.0 - stars_width, rect.bottom()),
+                    egui::pos2(right, rect.bottom()),
                 );
                 ui.painter_at(text_clip).text(
                     egui::pos2(x, rect.center().y),
@@ -1317,6 +1667,39 @@ impl HeaderCrabApp {
                 self.select_only(index);
             }
             response.context_menu(|ui| self.edit_menu_items(ui));
+        }
+    }
+
+    /// "Sort by" above the file list.
+    fn sort_bar(&mut self, ui: &mut egui::Ui) {
+        let before = self.sort;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Sort by").weak());
+            let mut by = self.sort.by;
+            egui::ComboBox::from_id_salt("sort_by")
+                .selected_text(by.label())
+                .show_ui(ui, |ui| {
+                    for option in SortBy::ALL {
+                        ui.selectable_value(&mut by, option, option.label());
+                    }
+                });
+            if by != self.sort.by {
+                self.sort = Sort {
+                    by,
+                    descending: by.descending_by_default(),
+                };
+            }
+            let direction = self.sort.by.direction_label(self.sort.descending);
+            if ui
+                .button(direction)
+                .on_hover_text("Click to reverse the order")
+                .clicked()
+            {
+                self.sort.descending = !self.sort.descending;
+            }
+        });
+        if self.sort != before {
+            self.resort();
         }
     }
 
@@ -1424,6 +1807,7 @@ impl HeaderCrabApp {
                     single,
                     &self.tag_vocab,
                     8,
+                    &|tag| self.tag_sets.color_of(tag),
                 ) {
                     Some(ListEdit::Add(items)) => patch.add_tags = items,
                     Some(ListEdit::Remove(item)) => patch.remove_tags = vec![item],
@@ -1444,6 +1828,7 @@ impl HeaderCrabApp {
                     single,
                     &self.author_vocab,
                     4,
+                    &|_| None,
                 ) {
                     Some(ListEdit::Add(items)) => patch.add_authors = items,
                     Some(ListEdit::Remove(item)) => patch.remove_authors = vec![item],
@@ -1527,7 +1912,7 @@ impl HeaderCrabApp {
                 "{} × {}  ·  {}  ·  {}",
                 preview.original_size[0],
                 preview.original_size[1],
-                human_size(preview.file_size),
+                sorting::human_size(preview.file_size),
                 if file.kind == MediaKind::Mp4 {
                     "video frame".to_string()
                 } else {
@@ -1674,6 +2059,25 @@ impl eframe::App for HeaderCrabApp {
             .default_size(340.0)
             .min_size(260.0)
             .show(ui, |ui| self.editor(ui));
+        if self.tag_sets.shown {
+            let selection = self.selected_tags();
+            let folder = match &self.source {
+                Source::Folder(folder) => Some(folder.clone()),
+                _ => None,
+            };
+            let action = egui::Panel::bottom("tag_sets")
+                .resizable(true)
+                .default_size(190.0)
+                .min_size(80.0)
+                .show(ui, |ui| {
+                    self.tag_sets
+                        .show(ui, selection.as_ref(), folder.as_deref(), &self.tag_vocab)
+                })
+                .inner;
+            if let Some(action) = action {
+                self.tag_set_action(action, selection.as_ref());
+            }
+        }
         egui::CentralPanel::default().show(ui, |ui| self.preview(ui));
 
         if let Some(paths) = self.library.show(&ctx) {
@@ -1708,6 +2112,13 @@ impl eframe::App for HeaderCrabApp {
         storage.set_string("tag_history", self.tag_vocab.to_storage());
         storage.set_string("author_history", self.author_vocab.to_storage());
         storage.set_string("subject_history", self.subject_vocab.to_storage());
+        let (sets, active) = self.tag_sets.to_storage();
+        storage.set_string("tag_sets", sets);
+        storage.set_string("tag_set_active", active);
+        storage.set_string("tag_sets_shown", flag(self.tag_sets.shown));
+        storage.set_string("keep_tags_sorted", flag(self.tag_sets.keep_sorted));
+        storage.set_string("sort_by", self.sort.by.key().to_string());
+        storage.set_string("sort_descending", flag(self.sort.descending));
         if let Some(folder) = &self.settings.last_folder {
             storage.set_string("last_folder", folder.to_string_lossy().into_owned());
         }
@@ -1836,18 +2247,6 @@ fn plural(n: usize) -> &'static str {
         ""
     } else {
         "s"
-    }
-}
-
-fn human_size(bytes: u64) -> String {
-    const KB: f64 = 1024.0;
-    let b = bytes as f64;
-    if b >= KB * KB * KB {
-        format!("{:.1} GB", b / (KB * KB * KB))
-    } else if b >= KB * KB {
-        format!("{:.1} MB", b / (KB * KB))
-    } else {
-        format!("{:.0} KB", (b / KB).max(1.0))
     }
 }
 
