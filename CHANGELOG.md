@@ -22,4 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Commit, PR-title and changelog enforcement (commitlint, Husky, GitHub Actions).
 - PR template organized by Keep a Changelog categories.
 
+### Fixed
+- Pasting text copied in other programs into the desktop app's text boxes, and copying text out of them (`crates/app/Cargo.toml`): the app used its own clipboard instead of the system one.
+
 [Unreleased]: https://github.com/VB6Enjoyer/claude-project-template/commits/main
