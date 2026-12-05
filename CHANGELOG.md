@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Linux support for the desktop app and the `headercrab` CLI, through a new backend (`crates/backend-portable`) that edits JPG and MP4 files directly. It writes every field in the same place inside the file that Windows does (EXIF and XMP in JPGs; `moov/udta` in MP4s), so tags added on Linux show in Windows Explorer and the other way round. It saves the same safe way as on Windows: a temporary copy, checked, then swapped in. Fragmented MP4s are refused with a clear message.
 - Video previews on Linux in the desktop app, using `ffmpegthumbnailer` or `ffmpeg` if installed.
+- Linux build, lint and test job in CI (`.github/workflows/linux.yml`).
 - Suggestions in the desktop app (`crates/app/src/suggest.rs`): typing a tag, author or subject offers matching names from the open folder and from what you've added before (remembered between sessions); an empty tag or author box shows the most used ones as one-click buttons.
 - Undo and redo in the desktop app (Ctrl+Z, Ctrl+Y, and the new **Edit** menu): every edit is undoable, including edits to several files at once, discarding changes, and edits already saved.
 - Copy and paste metadata between files in the desktop app: Ctrl+C copies every field of the file in the preview, Ctrl+V pastes them onto the selected files, Ctrl+Shift+V adds only the copied tags. Also on right-click in the file list.
