@@ -152,9 +152,7 @@ fn open_backend() -> Result<Box<dyn MetadataBackend>> {
 
 #[cfg(not(windows))]
 fn open_backend() -> Result<Box<dyn MetadataBackend>> {
-    Err(headercrab_core::Error::Backend(
-        "this platform isn't supported yet (Linux support is planned)".into(),
-    ))
+    Ok(Box::new(headercrab_backend_portable::PortableBackend::new()))
 }
 
 /// Runs `action` on every file, reporting errors without stopping.

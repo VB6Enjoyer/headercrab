@@ -15,9 +15,7 @@ pub fn backend() -> Result<Box<dyn MetadataBackend>> {
     }
     #[cfg(not(windows))]
     {
-        Err(Error::Backend(
-            "this platform isn't supported yet (Linux support is planned)".into(),
-        ))
+        Ok(Box::new(headercrab_backend_portable::PortableBackend::new()))
     }
 }
 
@@ -30,11 +28,52 @@ pub fn video_frame(path: &Path, size: u32) -> Result<(u32, u32, Vec<u8>)> {
     }
     #[cfg(not(windows))]
     {
-        let _ = (path, size);
-        Err(Error::Backend(
-            "video previews aren't supported here yet".into(),
-        ))
+        let jpeg = linux_video_frame(path, size).ok_or_else(|| {
+            Error::Backend("video previews need ffmpegthumbnailer or ffmpeg to be installed".into())
+        })?;
+        let image = image::load_from_memory_with_format(&jpeg, image::ImageFormat::Jpeg)
+            .map_err(|e| Error::Backend(format!("couldn't read the video frame: {e}")))?
+            .into_rgba8();
+        Ok((image.width(), image.height(), image.into_raw()))
     }
+}
+
+/// A frame of the video as JPEG, from ffmpegthumbnailer (what most Linux
+/// file managers use) or else ffmpeg, whichever is installed.
+#[cfg(not(windows))]
+fn linux_video_frame(path: &Path, size: u32) -> Option<Vec<u8>> {
+    use std::process::{Command, Stdio};
+
+    let run = |command: &mut Command| {
+        let output = command
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()?;
+        (output.status.success() && !output.stdout.is_empty()).then_some(output.stdout)
+    };
+    run(Command::new("ffmpegthumbnailer")
+        .arg("-i")
+        .arg(path)
+        .args(["-o", "-", "-c", "jpeg", "-s"])
+        .arg(size.to_string()))
+    .or_else(|| {
+        let scale = format!("scale={size}:{size}:force_original_aspect_ratio=decrease");
+        run(Command::new("ffmpeg")
+            .args(["-v", "error", "-i"])
+            .arg(path)
+            .args([
+                "-frames:v",
+                "1",
+                "-vf",
+                &scale,
+                "-f",
+                "image2pipe",
+                "-c:v",
+                "mjpeg",
+                "-",
+            ]))
+    })
 }
 
 /// Opens a file in the program the system uses for it (e.g. a video player).

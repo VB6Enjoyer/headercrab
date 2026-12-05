@@ -1,8 +1,9 @@
 ## Overview
-HeaderCrab: a desktop tool (Rust, Cargo workspace) for editing JPG/MP4 metadata (Title, Subject, Rating, Tags, Comments, Authors) so Windows Explorer can sort and search on it. On Windows it writes through the Windows Property System, the same handlers Explorer uses. Linux support is planned.
+HeaderCrab: a desktop tool (Rust, Cargo workspace) for editing JPG/MP4 metadata (Title, Subject, Rating, Tags, Comments, Authors) so Windows Explorer can sort and search on it. On Windows it writes through the Windows Property System, the same handlers Explorer uses. On Linux it edits the files directly, in the same places Windows stores each field.
 
 - `crates/core`: metadata model, edits, backend trait (platform-independent, unit-tested)
 - `crates/backend-windows`: Windows Property System backend
+- `crates/backend-portable`: backend that edits JPG/MP4 files directly in Windows' layout (used on Linux; cross-tested against `backend-windows` on Windows)
 - `crates/cli`: the `headercrab` command-line tool
 - `crates/app`: the `headercrab-gui` desktop app (egui/eframe)
 

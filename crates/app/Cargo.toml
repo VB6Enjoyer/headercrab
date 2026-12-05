@@ -17,3 +17,9 @@ rfd = "0.18"
 
 [target.'cfg(windows)'.dependencies]
 headercrab-backend-windows.workspace = true
+
+[target.'cfg(not(windows))'.dependencies]
+headercrab-backend-portable.workspace = true
+# On Linux the window needs the X11 and Wayland backends (left out above,
+# with the other default features, because Windows doesn't use them).
+eframe = { version = "0.38", default-features = false, features = ["wayland", "x11"] }

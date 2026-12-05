@@ -4,17 +4,21 @@ Edit the metadata of your JPG images and MP4 videos (Title, Subject, Rating, Tag
 
 On Windows, HeaderCrab writes through the Windows Property System, the same property handlers Explorer uses. What you write appears in Explorer's columns and search exactly as if Explorer had written it.
 
-> **Status:** early development. The desktop app and the command-line tool work on Windows; Linux support is planned.
+On Linux, HeaderCrab edits the files directly, writing each field in the same place inside the file that Windows does. Files tagged on Linux show their tags in Explorer, and the other way round.
+
+> **Status:** early development. The desktop app and the command-line tool work on Windows and Linux.
 
 ## Build
 
-Needs Rust (stable) and, on Windows, the Visual Studio C++ build tools.
+Needs Rust (stable) and, on Windows, the Visual Studio C++ build tools. On Linux, building needs the Wayland client library headers (`libwayland-dev` on Debian and Ubuntu, `wayland-devel` on Fedora).
 
 ```powershell
 cargo build --release
 ```
 
-This builds two programs: the desktop app `target\release\headercrab-gui.exe` and the command-line tool `target\release\headercrab.exe`.
+This builds two programs: the desktop app `target\release\headercrab-gui.exe` and the command-line tool `target\release\headercrab.exe`. On Linux they're `target/release/headercrab-gui` and `target/release/headercrab`.
+
+On Linux, video previews use `ffmpegthumbnailer` or `ffmpeg` if one is installed; without them, videos show no still frame but can still be edited.
 
 ## Desktop app
 
@@ -82,7 +86,7 @@ Tags and authors are separated with `;` and keep the order you give them. Duplic
 
 ### Saving safely
 
-Every save goes to a temporary copy next to the file (`~headercrab-<name>`). HeaderCrab reads the copy back to check every field, and only then swaps it in for the original. If anything fails (the file is open in another program, a field doesn't save, the file is read-only), the original stays exactly as it was. The temporary copy is always deleted, so HeaderCrab leaves no extra files behind.
+Every save goes to a temporary copy next to the file (`~headercrab-<name>`). HeaderCrab reads the copy back to check every field, and only then swaps it in for the original. If anything fails (the file is open in another program, a field doesn't save, the file is read-only), the original stays exactly as it was. The temporary copy is always deleted, so HeaderCrab leaves no extra files behind. On Linux the copy keeps the original's permissions.
 
 Saving updates the file's "Date modified", like Explorer does. Pass `--keep-date` to keep it as it was, so files sorted by date don't move around.
 
@@ -100,3 +104,16 @@ Pass `--backup` if you also want a permanent copy of the original, saved next to
 | Authors | `System.Author` |
 
 All six fields work on both JPG and MP4. If a file ever rejects a field, HeaderCrab says which one and leaves the file unchanged.
+
+On Linux, HeaderCrab writes the same data Windows writes, in the same places:
+
+| HeaderCrab | In a JPG | In an MP4 |
+|---|---|---|
+| Title | XMP `dc:title`; EXIF `XPTitle` and `ImageDescription` | `©nam` |
+| Subject | EXIF `XPSubject` | Microsoft `Xtra` box, `System.Subject` |
+| Rating | XMP `xmp:Rating` and `MicrosoftPhoto:Rating`; EXIF `Rating` and `RatingPercent` | `Xtra` box, `WM/SharedUserRating` |
+| Tags | XMP `dc:subject`; EXIF `XPKeywords` | `Xtra` box, `WM/Category` |
+| Comments | EXIF `XPComment` | `©cmt` |
+| Authors | XMP `dc:creator`; EXIF `XPAuthor` and `Artist` | `©ART` |
+
+Everything else in the file (other metadata, the image and video data) is copied unchanged. Fragmented MP4s (common for streamed and some screen-recorded video) can't be edited yet; Windows can't edit them either.
