@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Dropping in the desktop app: while files or folders are dragged over the window it says what dropping them will open, and several folders (or folders and files) dropped at once open together in one list, each file labelled with its folder (`crates/app/src/scan.rs`).
 - Better duplicate finding in the desktop app (`crates/app/src/names.rs`): the tag manager's **Possible duplicates** now ignores all punctuation, spaces and accents ("NieR:Automata" and "Nier Automata", "Kyōko" and "Kyoko") and also catches names a typo apart ("Konata Izumi" and "Konata Izmui"). Typing a tag or author you already have spelled differently adds the spelling you have, and suggestions include names a typo away.
 - Renaming and moving files in the desktop app (new **File** menu and the file list's right-click menu, `crates/app/src/file_ops.rs`): rename one file or many by a pattern such as `konata_##` (Shift+F2), move files to a folder with recent folders one click away, and show a file in Explorer. Existing files are never replaced, unsaved edits follow the file, and renames and moves can be undone and redone like edits.
 - Refresh in the desktop app (**Refresh** in the toolbar, F5): picks up files added, deleted or changed in the folder since it was opened, without losing unsaved edits. For a file changed on disk, the fields edited in HeaderCrab are kept and the rest are read from the file (`Metadata::copy_field` in `crates/core`).

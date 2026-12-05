@@ -1614,7 +1614,9 @@ impl HeaderCrabApp {
             if dropped.len() == 1 && dropped[0].is_dir() {
                 self.request_open(OpenRequest::Folder(dropped[0].clone()));
             } else {
-                self.request_open(OpenRequest::Files(dropped));
+                // Several folders (or folders and files) open together.
+                let files = scan::expand_folders(dropped, self.settings.recursive);
+                self.request_open(OpenRequest::Files(files));
             }
         }
 
@@ -2440,6 +2442,76 @@ impl HeaderCrabApp {
         }
     }
 
+    /// While files are dragged over the window: what dropping them does.
+    fn drop_overlay(&self, ctx: &egui::Context) {
+        let hovered: Vec<Option<PathBuf>> =
+            ctx.input(|i| i.raw.hovered_files.iter().map(|f| f.path.clone()).collect());
+        if hovered.is_empty() {
+            return;
+        }
+        let paths: Vec<&PathBuf> = hovered.iter().flatten().collect();
+        let folders = paths.iter().filter(|p| p.is_dir()).count();
+        let media = paths
+            .iter()
+            .filter(|p| !p.is_dir() && MediaKind::from_path(p).is_some())
+            .count();
+        let detail = match (folders, media) {
+            _ if paths.is_empty() => String::new(),
+            (1, 0) => {
+                let name = paths
+                    .iter()
+                    .find(|p| p.is_dir())
+                    .and_then(|p| p.file_name())
+                    .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                format!("Opens the folder \"{name}\"")
+            }
+            (0, 0) => "None of these are JPGs, MP4s or folders.".into(),
+            (0, n) => format!("Opens {n} file{}", plural(n)),
+            (f, 0) => format!("Opens the files in {f} folders together"),
+            (f, n) => format!(
+                "Opens {n} file{} and the files in {f} folder{} together",
+                plural(n),
+                plural(f)
+            ),
+        };
+
+        let painter = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            Id::unique("drop_overlay"),
+        ));
+        let rect = ctx.content_rect();
+        let accent = ctx.global_style().visuals.selection.bg_fill;
+        painter.rect_filled(rect, 0.0, Color32::from_black_alpha(170));
+        painter.rect_stroke(
+            rect.shrink(16.0),
+            12.0,
+            egui::Stroke::new(3.0, accent),
+            egui::StrokeKind::Inside,
+        );
+        let center = rect.center();
+        painter.text(
+            center - Vec2::new(0.0, 18.0),
+            Align2::CENTER_CENTER,
+            "Drop to open",
+            FontId::proportional(28.0),
+            Color32::WHITE,
+        );
+        let mut lines = vec![detail];
+        if self.has_unsaved() {
+            lines.push("You'll be asked about your unsaved changes first.".into());
+        }
+        painter.text(
+            center + Vec2::new(0.0, 22.0),
+            Align2::CENTER_TOP,
+            lines.join(
+                "
+",
+            ),
+            FontId::proportional(15.0),
+            Color32::from_gray(220),
+        );
+    }
+
     fn update_title(&mut self, ctx: &egui::Context) {
         if !self.title_dirty {
             return;
@@ -2534,6 +2606,7 @@ impl eframe::App for HeaderCrabApp {
         }
         self.unsaved_dialog(&ctx);
         self.rename_dialog(&ctx);
+        self.drop_overlay(&ctx);
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {

@@ -1,5 +1,6 @@
 //! Finding the JPG and MP4 files to show.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -72,6 +73,8 @@ pub fn scan_folder(folder: &Path, recursive: bool) -> std::io::Result<Vec<FileEn
 }
 
 /// Turns dropped or picked paths into entries, skipping unsupported ones.
+/// Files from more than one folder are labelled with their folder's name
+/// too, such as `Konata/01.jpg`.
 pub fn from_paths(paths: impl IntoIterator<Item = PathBuf>) -> Vec<FileEntry> {
     let mut files: Vec<FileEntry> = paths
         .into_iter()
@@ -81,9 +84,37 @@ pub fn from_paths(paths: impl IntoIterator<Item = PathBuf>) -> Vec<FileEntry> {
             FileEntry::new(p, None, info)
         })
         .collect();
-    sort(&mut files);
+    files.sort_by(|a, b| a.path.cmp(&b.path));
     files.dedup_by(|a, b| a.path == b.path);
+    let folders: HashSet<Option<&Path>> = files.iter().map(|f| f.path.parent()).collect();
+    if folders.len() > 1 {
+        for file in &mut files {
+            if let Some(folder) = file.path.parent().and_then(Path::file_name) {
+                file.label = Path::new(folder)
+                    .join(&file.label)
+                    .to_string_lossy()
+                    .into_owned();
+            }
+        }
+    }
+    sort(&mut files);
     files
+}
+
+/// The files to open for dropped paths: folders give the files in them
+/// (and in their subfolders, if `recursive`), files are taken as they are.
+pub fn expand_folders(paths: Vec<PathBuf>, recursive: bool) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for path in paths {
+        if path.is_dir() {
+            if let Ok(files) = scan_folder(&path, recursive) {
+                out.extend(files.into_iter().map(|f| f.path));
+            }
+        } else {
+            out.push(path);
+        }
+    }
+    out
 }
 
 fn sort(files: &mut [FileEntry]) {
