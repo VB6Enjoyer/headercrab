@@ -43,6 +43,8 @@ pub enum ListEdit {
     Remove(String),
     /// New order for the whole list (only offered with one file selected).
     Reorder(Vec<String>),
+    /// Enter in the empty box: save.
+    Save,
 }
 
 /// The id of a chip list's text box, so other code can focus it.
@@ -138,7 +140,11 @@ pub fn chip_list(
     // focus for the next one.
     let typed_comma = input.contains(',') || input.contains(';');
     let pressed_enter = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-    if output.accepted.is_some() || typed_comma || pressed_enter {
+    if pressed_enter && input.trim().is_empty() && output.accepted.is_none() {
+        input.clear();
+        edit = Some(ListEdit::Save);
+        response.request_focus();
+    } else if output.accepted.is_some() || typed_comma || pressed_enter {
         let items: Vec<String> = input
             .split([',', ';'])
             .map(str::trim)
@@ -180,14 +186,15 @@ pub fn chip_list(
 }
 
 /// A one-line text box that offers values from `vocab` as you type (e.g.
-/// series names for Subject). Returns true if the text changed.
+/// series names for Subject). Returns whether the text changed, and whether
+/// Enter was pressed in it.
 pub fn completing_text(
     ui: &mut egui::Ui,
     id: Id,
     text: &mut String,
     hint: &str,
     vocab: &Vocabulary,
-) -> bool {
+) -> (bool, bool) {
     let output = egui::CompletionPopup::new(id)
         .word_boundary(|_| false)
         .align(egui::RectAlign::BOTTOM_START)
@@ -212,7 +219,12 @@ pub fn completing_text(
                     .collect()
             },
         );
-    output.text_edit.response.response.changed() || output.accepted.is_some()
+    let response = &output.text_edit.response.response;
+    let entered = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    (
+        response.changed() || output.accepted.is_some(),
+        entered && output.accepted.is_none(),
+    )
 }
 
 /// A one-line box for a single name that offers matches from `vocab` as you

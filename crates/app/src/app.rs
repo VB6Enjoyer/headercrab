@@ -988,6 +988,12 @@ impl HeaderCrabApp {
 
     fn apply_as(&mut self, patch: &MetadataPatch, label: String) {
         let paths = self.selected_paths();
+        self.apply_to(&paths, patch, label);
+    }
+
+    /// Applies an edit to the given files, as one undo step.
+    fn apply_to(&mut self, paths: &[PathBuf], patch: &MetadataPatch, label: String) {
+        let paths = paths.to_vec();
         // With "Keep sorted" on, added tags go to their place in the tag set.
         let sort_order = self
             .tag_sets
@@ -1387,7 +1393,36 @@ impl HeaderCrabApp {
             .set_folder(metas.iter().filter_map(|m| m.subject.as_deref()));
     }
 
+    /// Adds what's typed in the tag and author boxes but not added yet to
+    /// the files it was typed for, as if Enter had been pressed. Done before
+    /// saving and when moving to other files, so it isn't left behind.
+    fn commit_typed_lists(&mut self) {
+        let split = |text: String, vocab: &Vocabulary| -> Vec<String> {
+            text.split([',', ';'])
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| vocab.known(s).unwrap_or(s).to_string())
+                .collect()
+        };
+        let tags = split(std::mem::take(&mut self.editor.tag_input), &self.tag_vocab);
+        let authors = split(
+            std::mem::take(&mut self.editor.author_input),
+            &self.author_vocab,
+        );
+        if (tags.is_empty() && authors.is_empty()) || self.editor_for.is_empty() {
+            return;
+        }
+        let patch = MetadataPatch {
+            add_tags: tags,
+            add_authors: authors,
+            ..Default::default()
+        };
+        let paths = self.editor_for.clone();
+        self.apply_to(&paths, &patch, describe(&patch));
+    }
+
     fn save_all(&mut self) {
+        self.commit_typed_lists();
         let options = WriteOptions {
             keep_modified_date: self.settings.keep_date,
         };
@@ -2193,6 +2228,11 @@ impl HeaderCrabApp {
 
     fn editor(&mut self, ui: &mut egui::Ui) {
         let paths = self.selected_paths();
+        // Moving to other files adds what was typed in the tag and author
+        // boxes to the files it was typed for.
+        if !self.editor_for.is_empty() && self.editor_for != paths {
+            self.commit_typed_lists();
+        }
         if paths.is_empty() {
             ui.add_space(8.0);
             ui.label(RichText::new("Select a file to edit its metadata.").weak());
@@ -2279,6 +2319,9 @@ impl HeaderCrabApp {
                 if response.changed() {
                     patch.title = Some(self.editor.title.clone());
                 }
+                if response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                    save = true;
+                }
 
                 field_label(ui, "Rating");
                 if let Some(stars) = widgets::stars(ui, &summary.rating) {
@@ -2291,7 +2334,7 @@ impl HeaderCrabApp {
                     tags_id(),
                     &summary.tags,
                     &mut self.editor.tag_input,
-                    "Add a tag and press Enter",
+                    "Add a tag and press Enter (Enter again saves)",
                     single,
                     &self.tag_vocab,
                     8,
@@ -2300,6 +2343,7 @@ impl HeaderCrabApp {
                     Some(ListEdit::Add(items)) => patch.add_tags = items,
                     Some(ListEdit::Remove(item)) => patch.remove_tags = vec![item],
                     Some(ListEdit::Reorder(order)) => patch.tags = Some(order),
+                    Some(ListEdit::Save) => save = true,
                     None => {}
                 }
                 if single && summary.tags.common.len() > 1 {
@@ -2312,7 +2356,7 @@ impl HeaderCrabApp {
                     authors_id(),
                     &summary.authors,
                     &mut self.editor.author_input,
-                    "Add an author and press Enter",
+                    "Add an author and press Enter (Enter again saves)",
                     single,
                     &self.author_vocab,
                     4,
@@ -2321,18 +2365,23 @@ impl HeaderCrabApp {
                     Some(ListEdit::Add(items)) => patch.add_authors = items,
                     Some(ListEdit::Remove(item)) => patch.remove_authors = vec![item],
                     Some(ListEdit::Reorder(order)) => patch.authors = Some(order),
+                    Some(ListEdit::Save) => save = true,
                     None => {}
                 }
 
                 field_label(ui, "Subject");
-                if widgets::completing_text(
+                let (changed, entered) = widgets::completing_text(
                     ui,
                     subject_id(),
                     &mut self.editor.subject,
                     hint(&summary.subject),
                     &self.subject_vocab,
-                ) {
+                );
+                if changed {
                     patch.subject = Some(self.editor.subject.clone());
+                }
+                if entered {
+                    save = true;
                 }
 
                 field_label(ui, "Comments");
