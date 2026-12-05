@@ -1,0 +1,10 @@
+[package]
+name = "headercrab-index"
+description = "HeaderCrab's library index: the metadata of every file you've opened, saved in SQLite so you can search across folders"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+headercrab-core.workspace = true
+rusqlite = { version = "0.40.2", features = ["bundled"] }

@@ -59,6 +59,12 @@ The filter box finds files with every term you type. Hover over it for a reminde
 | `type:jpg`, `type:mp4` | are images, videos |
 | `-term` | **don't** match the term: `tag:smug -tag:pov` |
 
+### Searching every folder
+
+**Tools → Search all folders…** (Ctrl+Shift+F) searches every folder you've opened in HeaderCrab, with the same terms, without opening each one. Plain words also match folder names. **Open N files** shows the results in the main window to view and edit them.
+
+HeaderCrab keeps a list of the files it has read in a small database, updated whenever you open a folder or save. It lives in `%APPDATA%\HeaderCrab\data\library.sqlite` on Windows and `~/.local/share/headercrab/library.sqlite` on Linux; deleting it only empties the search until you open your folders again. Files you delete or move are dropped from it the next time you open their folder or search for them.
+
 ### Managing tags
 
 **Tools → Manage tags…** lists every tag in the open files with how many files use it. Tick one to rename it in every file, tick several to merge them into one name, or remove them everywhere. **Possible duplicates** at the top groups names that are probably the same one spelled differently, such as "White hair", "white hair" and "white_hair", with a button to merge each group into the most used spelling. **Manage authors…** does the same for authors.
@@ -70,6 +76,7 @@ Changes count as normal edits: they show as unsaved until you press **Save**, an
 | Keys | Action |
 |---|---|
 | Ctrl+O | Open a folder |
+| Ctrl+Shift+F | Search all folders |
 | Ctrl+S | Save every changed file |
 | Ctrl+Z / Ctrl+Y | Undo / redo |
 | Ctrl+C, Ctrl+V, Ctrl+Shift+V | Copy metadata, paste it, add the copied tags |

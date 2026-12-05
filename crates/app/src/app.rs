@@ -16,6 +16,7 @@ use headercrab_core::{
 use crate::history::{Change, History};
 
 use crate::images::ImageLoader;
+use crate::library::Library;
 use crate::platform;
 use crate::preview::PreviewView;
 use crate::scan::{self, FileEntry};
@@ -149,6 +150,7 @@ pub struct HeaderCrabApp {
     /// The folder's tags or authors changed; recount them for suggestions.
     vocab_dirty: bool,
     tag_manager: TagManager,
+    library: Library,
 
     status: Option<Status>,
     pending: Option<Pending>,
@@ -203,6 +205,10 @@ impl HeaderCrabApp {
             subject_vocab: Vocabulary::from_storage(&get("subject_history").unwrap_or_default()),
             vocab_dirty: false,
             tag_manager: TagManager::default(),
+            library: Library::start(
+                cc.egui_ctx.clone(),
+                eframe::storage_dir("HeaderCrab").map(|dir| dir.join("library.sqlite")),
+            ),
             status: None,
             pending: None,
             after_save: None,
@@ -253,6 +259,10 @@ impl HeaderCrabApp {
             }
         };
 
+        if let Source::Folder(folder) = &source {
+            let present = files.iter().map(|f| f.path.clone()).collect();
+            self.library.prune(folder, self.settings.recursive, present);
+        }
         self.meta.new_generation();
         self.source = source;
         self.known = files.iter().map(|f| f.path.clone()).collect();
@@ -704,6 +714,8 @@ impl HeaderCrabApp {
     fn process_responses(&mut self, ctx: &egui::Context) {
         let mut finished = false;
         let mut loaded = false;
+        // Read or saved just now, for the library index.
+        let mut indexed = Vec::new();
         while let Some(response) = self.meta.try_recv() {
             match response {
                 Response::Loaded(path, result) => {
@@ -712,6 +724,7 @@ impl HeaderCrabApp {
                     }
                     match result {
                         Ok(metadata) => {
+                            indexed.push((path.clone(), metadata.clone()));
                             self.saved.insert(path, metadata);
                             self.vocab_dirty = true;
                             loaded = true;
@@ -725,6 +738,7 @@ impl HeaderCrabApp {
                     self.saving.remove(&path);
                     match result {
                         Ok(metadata) => {
+                            indexed.push((path.clone(), metadata.clone()));
                             if self.drafts.get(&path) == Some(&metadata) {
                                 self.drafts.remove(&path);
                             }
@@ -740,6 +754,7 @@ impl HeaderCrabApp {
                 }
             }
         }
+        self.library.update(indexed);
         // Files read just now may match the filter (or stop matching it).
         if loaded && !self.filter.trim().is_empty() {
             self.rebuild_view();
@@ -876,6 +891,9 @@ impl HeaderCrabApp {
         }
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::O)) {
             self.pick_folder();
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::F)) {
+            self.library.show_window();
         }
 
         let focused = ctx.memory(|m| m.focused());
@@ -1075,6 +1093,13 @@ impl HeaderCrabApp {
                 }
                 if ui.button("Manage authors…").clicked() {
                     self.tag_manager.show_for(ListField::Authors);
+                }
+                ui.separator();
+                if ui
+                    .add(egui::Button::new("Search all folders…").shortcut_text("Ctrl+Shift+F"))
+                    .clicked()
+                {
+                    self.library.show_window();
                 }
             });
 
@@ -1651,6 +1676,9 @@ impl eframe::App for HeaderCrabApp {
             .show(ui, |ui| self.editor(ui));
         egui::CentralPanel::default().show(ui, |ui| self.preview(ui));
 
+        if let Some(paths) = self.library.show(&ctx) {
+            self.request_open(OpenRequest::Files(paths));
+        }
         if self.tag_manager.open {
             let (drafts, saved) = (&self.drafts, &self.saved);
             let metas: Vec<&Metadata> = self

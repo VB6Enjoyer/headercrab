@@ -7,6 +7,7 @@
 mod app;
 mod history;
 mod images;
+mod library;
 mod platform;
 mod preview;
 mod scan;

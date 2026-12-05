@@ -11,6 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 headercrab-core.workspace = true
+headercrab-index.workspace = true
 eframe = { version = "0.38", default-features = false, features = ["clipboard", "default_fonts", "glow", "persistence"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "rayon"] }
 rfd = "0.18"
