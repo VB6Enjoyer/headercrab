@@ -3,18 +3,30 @@
 //! it for everyone; the portable app can add it for the current user, which
 //! needs no admin rights. Written with Windows' own `reg` tool.
 
-/// Where each menu entry goes (under `Software\Classes`), and what Explorer
-/// passes for the clicked item.
+/// Where each menu entry goes (under `Software\Classes`), what Explorer
+/// passes for the clicked item, and whether to offer it only with one item
+/// selected (not for the empty space in a folder, where nothing is).
 #[cfg(windows)]
-const ENTRIES: &[(&str, &str)] = &[
-    (r"Directory\shell\HeaderCrab", "%1"),
-    (r"Directory\Background\shell\HeaderCrab", "%V"),
-    (r"SystemFileAssociations\.jpg\shell\HeaderCrab", "%1"),
-    (r"SystemFileAssociations\.jpeg\shell\HeaderCrab", "%1"),
-    (r"SystemFileAssociations\.jfif\shell\HeaderCrab", "%1"),
-    (r"SystemFileAssociations\.mp4\shell\HeaderCrab", "%1"),
-    (r"SystemFileAssociations\.m4v\shell\HeaderCrab", "%1"),
+const ENTRIES: &[(&str, &str, bool)] = &[
+    (r"Directory\shell\HeaderCrab", "%1", true),
+    (r"Directory\Background\shell\HeaderCrab", "%V", false),
+    (r"SystemFileAssociations\.jpg\shell\HeaderCrab", "%1", true),
+    (r"SystemFileAssociations\.jpeg\shell\HeaderCrab", "%1", true),
+    (r"SystemFileAssociations\.jfif\shell\HeaderCrab", "%1", true),
+    (r"SystemFileAssociations\.mp4\shell\HeaderCrab", "%1", true),
+    (r"SystemFileAssociations\.m4v\shell\HeaderCrab", "%1", true),
 ];
+
+/// The menu entry's icon (the installer uses the same file).
+#[cfg(windows)]
+const ICON: &[u8] = include_bytes!("../../../packaging/windows/headercrab.ico");
+
+/// Where the icon is kept for the entry added from Settings: the app's data
+/// folder, since a portable copy may sit anywhere.
+#[cfg(windows)]
+fn icon_path() -> Option<std::path::PathBuf> {
+    eframe::storage_dir("HeaderCrab").map(|dir| dir.join("headercrab.ico"))
+}
 
 /// The menu entry's text.
 pub const LABEL: &str = "Open with HeaderCrab";
@@ -62,6 +74,18 @@ pub fn set_for_you(on: bool) -> Result<(), String> {
     #[cfg(windows)]
     {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let icon = if on {
+            icon_path().filter(|path| {
+                path.parent()
+                    .is_some_and(|dir| std::fs::create_dir_all(dir).is_ok())
+                    && std::fs::write(path, ICON).is_ok()
+            })
+        } else {
+            if let Some(path) = icon_path() {
+                let _ = std::fs::remove_file(path);
+            }
+            None
+        };
         let run = |args: &[&str]| -> Result<(), String> {
             let output = reg(args).map_err(|e| format!("couldn't run reg: {e}"))?;
             if output.status.success() {
@@ -70,14 +94,22 @@ pub fn set_for_you(on: bool) -> Result<(), String> {
                 Err(String::from_utf8_lossy(&output.stderr).trim().to_string())
             }
         };
-        for (key, argument) in ENTRIES {
+        for (key, argument, single) in ENTRIES {
             let key = format!(r"HKCU\Software\Classes\{key}");
+            // Start clean, so values from an older version don't linger.
+            let _ = run(&["delete", &key, "/f"]);
             if on {
                 let command = format!("\"{}\" \"{argument}\"", exe.display());
                 run(&["add", &key, "/ve", "/d", LABEL, "/f"])?;
-                // One item at a time: several selected files would each
-                // start their own window.
-                run(&["add", &key, "/v", "MultiSelectModel", "/d", "Single", "/f"])?;
+                if let Some(icon) = &icon {
+                    let icon = icon.to_string_lossy();
+                    run(&["add", &key, "/v", "Icon", "/d", &icon, "/f"])?;
+                }
+                if *single {
+                    // One item at a time: several selected files would each
+                    // start their own window.
+                    run(&["add", &key, "/v", "MultiSelectModel", "/d", "Single", "/f"])?;
+                }
                 run(&[
                     "add",
                     &format!(r"{key}\command"),
@@ -86,9 +118,6 @@ pub fn set_for_you(on: bool) -> Result<(), String> {
                     &command,
                     "/f",
                 ])?;
-            } else {
-                // Already gone is fine.
-                let _ = run(&["delete", &key, "/f"]);
             }
         }
         Ok(())

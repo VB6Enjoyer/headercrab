@@ -37,38 +37,45 @@
         </Component>
         <!-- Keep in step with crates/app/src/explorer_menu.rs. -->
         <Component Id="ExplorerMenu">
+          <File Id="MenuIcon" Source="packaging\windows\headercrab.ico" />
           <RegistryKey Root="HKLM" Key="Software\Classes\Directory\shell\HeaderCrab">
             <RegistryValue Type="string" Value="Open with HeaderCrab" KeyPath="yes" />
+            <RegistryValue Name="Icon" Type="string" Value="[#MenuIcon]" />
             <RegistryValue Name="MultiSelectModel" Type="string" Value="Single" />
             <RegistryValue Key="command" Type="string" Value="&quot;[#AppExe]&quot; &quot;%1&quot;" />
           </RegistryKey>
           <RegistryKey Root="HKLM" Key="Software\Classes\Directory\Background\shell\HeaderCrab">
             <RegistryValue Type="string" Value="Open with HeaderCrab" />
-            <RegistryValue Name="MultiSelectModel" Type="string" Value="Single" />
+            <RegistryValue Name="Icon" Type="string" Value="[#MenuIcon]" />
             <RegistryValue Key="command" Type="string" Value="&quot;[#AppExe]&quot; &quot;%V&quot;" />
           </RegistryKey>
           <RegistryKey Root="HKLM" Key="Software\Classes\SystemFileAssociations\.jpg\shell\HeaderCrab">
             <RegistryValue Type="string" Value="Open with HeaderCrab" />
+            <RegistryValue Name="Icon" Type="string" Value="[#MenuIcon]" />
             <RegistryValue Name="MultiSelectModel" Type="string" Value="Single" />
             <RegistryValue Key="command" Type="string" Value="&quot;[#AppExe]&quot; &quot;%1&quot;" />
           </RegistryKey>
           <RegistryKey Root="HKLM" Key="Software\Classes\SystemFileAssociations\.jpeg\shell\HeaderCrab">
             <RegistryValue Type="string" Value="Open with HeaderCrab" />
+            <RegistryValue Name="Icon" Type="string" Value="[#MenuIcon]" />
             <RegistryValue Name="MultiSelectModel" Type="string" Value="Single" />
             <RegistryValue Key="command" Type="string" Value="&quot;[#AppExe]&quot; &quot;%1&quot;" />
           </RegistryKey>
           <RegistryKey Root="HKLM" Key="Software\Classes\SystemFileAssociations\.jfif\shell\HeaderCrab">
             <RegistryValue Type="string" Value="Open with HeaderCrab" />
+            <RegistryValue Name="Icon" Type="string" Value="[#MenuIcon]" />
             <RegistryValue Name="MultiSelectModel" Type="string" Value="Single" />
             <RegistryValue Key="command" Type="string" Value="&quot;[#AppExe]&quot; &quot;%1&quot;" />
           </RegistryKey>
           <RegistryKey Root="HKLM" Key="Software\Classes\SystemFileAssociations\.mp4\shell\HeaderCrab">
             <RegistryValue Type="string" Value="Open with HeaderCrab" />
+            <RegistryValue Name="Icon" Type="string" Value="[#MenuIcon]" />
             <RegistryValue Name="MultiSelectModel" Type="string" Value="Single" />
             <RegistryValue Key="command" Type="string" Value="&quot;[#AppExe]&quot; &quot;%1&quot;" />
           </RegistryKey>
           <RegistryKey Root="HKLM" Key="Software\Classes\SystemFileAssociations\.m4v\shell\HeaderCrab">
             <RegistryValue Type="string" Value="Open with HeaderCrab" />
+            <RegistryValue Name="Icon" Type="string" Value="[#MenuIcon]" />
             <RegistryValue Name="MultiSelectModel" Type="string" Value="Single" />
             <RegistryValue Key="command" Type="string" Value="&quot;[#AppExe]&quot; &quot;%1&quot;" />
           </RegistryKey>
