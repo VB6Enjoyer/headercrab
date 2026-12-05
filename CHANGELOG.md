@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Refresh in the desktop app (**Refresh** in the toolbar, F5): picks up files added, deleted or changed in the folder since it was opened, without losing unsaved edits. For a file changed on disk, the fields edited in HeaderCrab are kept and the rest are read from the file (`Metadata::copy_field` in `crates/core`).
 - Sorting the desktop app's file list (**Sort by** above the list, `crates/app/src/sorting.rs`): by name, date modified, size, type, rating, title, subject, authors or number of tags, either way round, remembered between sessions. The value it sorts by shows beside each name, and numbers in names sort by value, so `konata_2` comes before `konata_10`.
 - Tag sets in the desktop app (`crates/app/src/tag_sets.rs`, **Tag sets** in the toolbar or Ctrl+Shift+T): your own lists of tags in groups, one tab per set, shown under the preview. Click a tag to add it to the selected files or take it off. Sets can be tied to folders so the right one shows when a folder opens, built from a folder's tags, rearranged by dragging, and edited or backed up as plain text.
 - Sort tags in the desktop app: puts the selected files' tags in the tag set's order, group by group, with tags not in the set where the set's **Other tags** row says (first, unless moved). **Keep sorted** does it every time tags are added. The ordering itself is `Metadata::sort_items` in `crates/core`.

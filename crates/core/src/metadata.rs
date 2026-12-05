@@ -100,6 +100,18 @@ impl Metadata {
             })
             .collect()
     }
+
+    /// Sets `field` to its value in `from`.
+    pub fn copy_field(&mut self, from: &Metadata, field: Field) {
+        match field {
+            Field::Title => self.title.clone_from(&from.title),
+            Field::Subject => self.subject.clone_from(&from.subject),
+            Field::Rating => self.rating = from.rating,
+            Field::Tags => self.tags.clone_from(&from.tags),
+            Field::Comment => self.comment.clone_from(&from.comment),
+            Field::Authors => self.authors.clone_from(&from.authors),
+        }
+    }
 }
 
 /// The two list fields, for edits that work on either.

@@ -136,6 +136,8 @@ pub struct HeaderCrabApp {
     /// Edited, unsaved metadata. Only present while it differs from `saved`.
     drafts: HashMap<PathBuf, Metadata>,
     saving: HashSet<PathBuf>,
+    /// Files whose metadata has been asked for and hasn't arrived yet.
+    reading: HashSet<PathBuf>,
     /// Files saved since the current batch of saves began, for the status line.
     saved_batch: usize,
 
@@ -209,6 +211,7 @@ impl HeaderCrabApp {
             load_errors: HashMap::new(),
             drafts: HashMap::new(),
             saving: HashSet::new(),
+            reading: HashSet::new(),
             saved_batch: 0,
             previews: HashMap::new(),
             preview_errors: HashMap::new(),
@@ -290,6 +293,7 @@ impl HeaderCrabApp {
         self.files = files;
         self.saved.clear();
         self.load_errors.clear();
+        self.reading.clear();
         self.drafts.clear();
         self.previews.clear();
         self.preview_errors.clear();
@@ -304,8 +308,13 @@ impl HeaderCrabApp {
         self.title_dirty = true;
         self.resort();
 
-        for file in &self.files {
-            self.meta.read(file.path.clone(), false);
+        for path in self
+            .files
+            .iter()
+            .map(|f| f.path.clone())
+            .collect::<Vec<_>>()
+        {
+            self.read_metadata(path, false);
         }
         if let Some(&first) = self.view.first() {
             self.select_only(first);
@@ -323,6 +332,123 @@ impl HeaderCrabApp {
         if let Some(folder) = dialog.pick_folder() {
             self.request_open(OpenRequest::Folder(folder));
         }
+    }
+
+    fn read_metadata(&mut self, path: PathBuf, urgent: bool) {
+        self.reading.insert(path.clone());
+        self.meta.read(path, urgent);
+    }
+
+    /// Looks at the folder again (F5): adds new files, drops ones that are
+    /// gone, and re-reads ones changed on disk, keeping unsaved edits.
+    fn refresh(&mut self) {
+        let files = match &self.source {
+            Source::Nothing => return,
+            Source::Folder(folder) => match scan::scan_folder(folder, self.settings.recursive) {
+                Ok(files) => files,
+                Err(err) => {
+                    let message = format!("Couldn't read {}: {err}", folder.display());
+                    self.set_status(message, true);
+                    return;
+                }
+            },
+            Source::Files => scan::from_paths(self.files.iter().map(|f| f.path.clone())),
+        };
+        let before: HashMap<PathBuf, (Option<SystemTime>, u64)> = self
+            .files
+            .iter()
+            .map(|f| (f.path.clone(), (f.modified, f.size)))
+            .collect();
+        let mut added = 0;
+        let mut changed = Vec::new();
+        for file in &files {
+            match before.get(&file.path) {
+                None => {
+                    added += 1;
+                    changed.push(file.path.clone());
+                }
+                Some(&stat) if stat != (file.modified, file.size) => {
+                    changed.push(file.path.clone());
+                }
+                Some(_) => {}
+            }
+        }
+        if let Source::Folder(folder) = &self.source {
+            let present = files.iter().map(|f| f.path.clone()).collect();
+            self.library.prune(folder, self.settings.recursive, present);
+        }
+        let (gone, lost_edits) = self.set_files(files);
+        for path in changed {
+            self.previews.remove(&path);
+            self.preview_errors.remove(&path);
+            self.load_errors.remove(&path);
+            if !self.saving.contains(&path) {
+                self.read_metadata(path, false);
+            }
+        }
+        self.preview_focus = None;
+        self.editor_for.clear();
+
+        let mut parts = Vec::new();
+        if added > 0 {
+            parts.push(format!("{added} new"));
+        }
+        if gone > 0 {
+            parts.push(format!("{gone} gone"));
+        }
+        let mut text = if parts.is_empty() {
+            "Refreshed: no files added or removed.".to_string()
+        } else {
+            format!("Refreshed: {}.", parts.join(", "))
+        };
+        if lost_edits > 0 {
+            text.push_str(&format!(
+                " {lost_edits} of the files gone had unsaved changes, which were dropped."
+            ));
+        }
+        self.set_status(text, lost_edits > 0);
+    }
+
+    /// Replaces the list of files, keeping the selection and everything known
+    /// about files still in it. Returns how many files left the list, and
+    /// how many of those had unsaved changes.
+    fn set_files(&mut self, files: Vec<FileEntry>) -> (usize, usize) {
+        let path_of = |i: usize| self.files.get(i).map(|f| f.path.clone());
+        let selected: HashSet<PathBuf> = self.selected.iter().filter_map(|&i| path_of(i)).collect();
+        let focus = self.focus.and_then(path_of);
+        let anchor = self.anchor.and_then(path_of);
+
+        let present: HashSet<PathBuf> = files.iter().map(|f| f.path.clone()).collect();
+        let gone = self.known.difference(&present).count();
+        let lost_edits = self.drafts.keys().filter(|p| !present.contains(*p)).count();
+        self.saved.retain(|p, _| present.contains(p));
+        self.drafts.retain(|p, _| present.contains(p));
+        self.load_errors.retain(|p, _| present.contains(p));
+        self.reading.retain(|p| present.contains(p));
+        self.previews.retain(|p, _| present.contains(p));
+        self.preview_errors.retain(|p, _| present.contains(p));
+        self.known = present;
+        self.files = files;
+
+        let index_of: HashMap<&PathBuf, usize> = self
+            .files
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (&f.path, i))
+            .collect();
+        self.selected = selected
+            .iter()
+            .filter_map(|p| index_of.get(p).copied())
+            .collect();
+        self.focus = focus.and_then(|p| index_of.get(&p).copied());
+        self.anchor = anchor.and_then(|p| index_of.get(&p).copied());
+        self.vocab_dirty = true;
+        self.title_dirty = true;
+        self.resort();
+        if self.focus.is_none() {
+            self.focus = self.selected.iter().next().copied();
+        }
+        (gone, lost_edits)
     }
 
     fn rescan(&mut self) {
@@ -885,13 +1011,29 @@ impl HeaderCrabApp {
         while let Some(response) = self.meta.try_recv() {
             match response {
                 Response::Loaded(path, result) => {
+                    self.reading.remove(&path);
                     if !self.known.contains(&path) {
                         continue;
                     }
                     match result {
                         Ok(metadata) => {
                             indexed.push((path.clone(), metadata.clone()));
-                            self.saved.insert(path, metadata);
+                            // Changed on disk while edited here: keep the
+                            // fields edited here, take the rest from disk.
+                            let rebased = match (self.drafts.get(&path), self.saved.get(&path)) {
+                                (Some(draft), Some(old)) if *old != metadata => {
+                                    let mut rebased = metadata.clone();
+                                    for field in draft.changed_fields(old) {
+                                        rebased.copy_field(draft, field);
+                                    }
+                                    Some(rebased)
+                                }
+                                _ => None,
+                            };
+                            self.saved.insert(path.clone(), metadata);
+                            if let Some(rebased) = rebased {
+                                self.set_current(&path, rebased);
+                            }
                             self.vocab_dirty = true;
                             loaded = true;
                         }
@@ -926,10 +1068,7 @@ impl HeaderCrabApp {
             self.rebuild_view();
         }
         // Sorting by metadata waits for every file to be read.
-        if loaded
-            && self.sort.by.needs_metadata()
-            && self.saved.len() + self.load_errors.len() >= self.files.len()
-        {
+        if loaded && self.sort.by.needs_metadata() && self.reading.is_empty() {
             self.resort();
         }
         if finished && self.saving.is_empty() && !self.status.as_ref().is_some_and(|s| s.error) {
@@ -1010,7 +1149,7 @@ impl HeaderCrabApp {
         // Make sure the focused file's metadata is read soon.
         let focused = self.files[self.view[pos]].path.clone();
         if !self.saved.contains_key(&focused) && !self.load_errors.contains_key(&focused) {
-            self.meta.read(focused, true);
+            self.read_metadata(focused, true);
         }
     }
 
@@ -1061,6 +1200,9 @@ impl HeaderCrabApp {
         }
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::S)) {
             self.save_all();
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F5)) {
+            self.refresh();
         }
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::O)) {
             self.pick_folder();
@@ -1245,6 +1387,14 @@ impl HeaderCrabApp {
             if ui.button("Open folder…").on_hover_text("Ctrl+O").clicked() {
                 self.pick_folder();
             }
+            let can_refresh = !matches!(self.source, Source::Nothing);
+            if ui
+                .add_enabled(can_refresh, egui::Button::new("Refresh"))
+                .on_hover_text("Look for new, deleted and changed files (F5)")
+                .clicked()
+            {
+                self.refresh();
+            }
             if ui
                 .checkbox(&mut self.settings.recursive, "Include subfolders")
                 .changed()
@@ -1308,10 +1458,7 @@ impl HeaderCrabApp {
 
     fn status_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            let loading = self
-                .files
-                .len()
-                .saturating_sub(self.saved.len() + self.load_errors.len());
+            let loading = self.reading.len();
             let mut parts = vec![format!(
                 "{} file{}",
                 self.files.len(),
