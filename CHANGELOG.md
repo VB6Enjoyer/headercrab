@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Downloads for every release (`.github/workflows/release.yml`, `packaging/`): a Windows installer (`.msi`, adds a Start menu shortcut and the `headercrab` command to PATH), a portable Windows `.zip`, a Linux AppImage and a Linux `.tar.gz` with a `.desktop` file and icon. Pushing a `v*` tag builds them and publishes the release, with notes from this changelog.
+- Search all folders in the desktop app (**Tools → Search all folders…**, Ctrl+Shift+F): finds files in every folder opened before, using a small index (`crates/index`) kept in `library.sqlite` in the app's data folder and updated as folders are opened and files saved.
+- Tag manager in the desktop app (**Tools → Manage tags…** / **Manage authors…**, `crates/app/src/tags.rs`): lists every tag or author in the open files with how many use it, to rename, merge or remove them in every file at once, as one undoable edit. It also groups likely duplicates (such as "White hair", "white hair" and "white_hair") with a one-click merge.
+- Search terms in the desktop app's filter box (`crates/core/src/query.rs`): `tag:smug`, `tag:blue*`, `author:`, `title:`, `rating>=4`, `is:untagged`, `is:unrated`, `has:`/`no:` a field, `type:mp4`, quoted phrases, and `-` to leave matches out, such as `tag:smug -tag:pov rating>=4`.
+- `headercrab rename` renames a tag in many files, merges several tags into one (repeat `--from`) or removes it (no `--to`); `--authors` does the same for authors. `headercrab find "<search>" <files>` lists the files that match, with the same terms as the filter box.
+- Wildcards in file names given to `headercrab` (`crates/cli/src/wildcards.rs`), such as `*.jpg` or `konata_??.mp4`, now also work in PowerShell and cmd, which pass them on unexpanded. A wildcard that matches no JPG or MP4 file is reported as an error.
+- Linux support for the desktop app and the `headercrab` CLI, through a new backend (`crates/backend-portable`) that edits JPG and MP4 files directly. It writes every field in the same place inside the file that Windows does (EXIF and XMP in JPGs; `moov/udta` in MP4s), so tags added on Linux show in Windows Explorer and the other way round. It saves the same safe way as on Windows: a temporary copy, checked, then swapped in. Fragmented MP4s are refused with a clear message.
+- Video previews on Linux in the desktop app, using `ffmpegthumbnailer` or `ffmpeg` if installed.
+- Linux build, lint and test job in CI (`.github/workflows/linux.yml`).
 - Suggestions in the desktop app (`crates/app/src/suggest.rs`): typing a tag, author or subject offers matching names from the open folder and from what you've added before (remembered between sessions); an empty tag or author box shows the most used ones as one-click buttons.
 - Undo and redo in the desktop app (Ctrl+Z, Ctrl+Y, and the new **Edit** menu): every edit is undoable, including edits to several files at once, discarding changes, and edits already saved.
 - Copy and paste metadata between files in the desktop app: Ctrl+C copies every field of the file in the preview, Ctrl+V pastes them onto the selected files, Ctrl+Shift+V adds only the copied tags. Also on right-click in the file list.
@@ -18,5 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `--keep-date` option for `headercrab set` and `copy` keeps each file's "Date modified" unchanged.
 - Commit, PR-title and changelog enforcement (commitlint, Husky, GitHub Actions).
 - PR template organized by Keep a Changelog categories.
+
+### Fixed
+- Pasting text copied in other programs into the desktop app's text boxes, and copying text out of them (`crates/app/Cargo.toml`): the app used its own clipboard instead of the system one.
 
 [Unreleased]: https://github.com/VB6Enjoyer/claude-project-template/commits/main

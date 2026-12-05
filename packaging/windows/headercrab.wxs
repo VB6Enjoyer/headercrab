@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The Windows installer, built with WiX v5 by .github/workflows/release.yml:
+    wix build packaging/windows/headercrab.wxs -arch x64
+      -d Version=<x.y.z> -d BinDir=target/release -o HeaderCrab.msi
+  Installs both programs to Program Files\HeaderCrab, adds a Start menu
+  shortcut for the desktop app and puts the folder on PATH so `headercrab`
+  works in any terminal. Uninstalling removes all three.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <!-- Never change the UpgradeCode: it's how a new version finds and replaces the old one. -->
+  <Package Name="HeaderCrab"
+           Manufacturer="HeaderCrab"
+           Version="$(Version)"
+           UpgradeCode="7B6BBA77-FB5E-4C06-B6C7-00F4226A83E1"
+           Scope="perMachine">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of HeaderCrab is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="HeaderCrab">
+        <Component Id="App">
+          <File Id="AppExe" Source="$(BinDir)\headercrab-gui.exe" KeyPath="yes">
+            <Shortcut Id="StartMenuShortcut"
+                      Directory="ProgramMenuFolder"
+                      Name="HeaderCrab"
+                      Description="Edit the title, tags, rating and other metadata of photos and videos"
+                      WorkingDirectory="INSTALLFOLDER" />
+          </File>
+        </Component>
+        <Component Id="Cli">
+          <File Id="CliExe" Source="$(BinDir)\headercrab.exe" KeyPath="yes" />
+          <Environment Id="PathEntry" Name="PATH" Value="[INSTALLFOLDER]"
+                       Part="last" Action="set" System="yes" />
+        </Component>
+        <Component Id="Readme">
+          <File Id="ReadmeFile" Source="README.md" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <Feature Id="Main">
+      <ComponentRef Id="App" />
+      <ComponentRef Id="Cli" />
+      <ComponentRef Id="Readme" />
+    </Feature>
+  </Package>
+</Wix>

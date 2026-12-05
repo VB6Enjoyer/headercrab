@@ -11,9 +11,16 @@ path = "src/main.rs"
 
 [dependencies]
 headercrab-core.workspace = true
-eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "persistence"] }
+headercrab-index.workspace = true
+eframe = { version = "0.38", default-features = false, features = ["clipboard", "default_fonts", "glow", "persistence"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "rayon"] }
 rfd = "0.18"
 
 [target.'cfg(windows)'.dependencies]
 headercrab-backend-windows.workspace = true
+
+[target.'cfg(not(windows))'.dependencies]
+headercrab-backend-portable.workspace = true
+# On Linux the window needs the X11 and Wayland backends (left out above,
+# with the other default features, because Windows doesn't use them).
+eframe = { version = "0.38", default-features = false, features = ["wayland", "x11"] }

@@ -1,0 +1,155 @@
+# Builds the downloads for a version and attaches them to its GitHub release.
+# Runs when a version tag is pushed (git tag v0.2.0 && git push origin v0.2.0),
+# after CHANGELOG.md has a "## [0.2.0]" section and Cargo.toml says 0.2.0.
+# The release stays a draft until every package is uploaded.
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  CARGO_TERM_COLOR: always
+  TAG: ${{ github.ref_name }}
+jobs:
+  draft:
+    name: Create the draft release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check the tag matches the version in Cargo.toml
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          crate=$(grep -m1 -E '^version = ' Cargo.toml | cut -d'"' -f2)
+          if [ "$version" != "$crate" ]; then
+            echo "::error file=Cargo.toml::Tag $TAG doesn't match version $crate in Cargo.toml."
+            exit 1
+          fi
+      - name: Take the release notes from CHANGELOG.md
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          awk -v head="## [$version]" \
+            'index($0, head) == 1 { found = 1; next } found && /^## \[/ { exit } /^\[[^]]*\]: / { next } found' \
+            CHANGELOG.md > notes.md
+          if ! grep -q '[^[:space:]]' notes.md; then
+            echo "::error file=CHANGELOG.md::No '## [$version]' section in CHANGELOG.md. Move the [Unreleased] entries under it first."
+            exit 1
+          fi
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          prerelease=()
+          case "$TAG" in *-*) prerelease=(--prerelease) ;; esac
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+            "${prerelease[@]}" --title "HeaderCrab ${TAG#v}" --notes-file notes.md
+
+  windows:
+    name: Windows (.zip and .msi)
+    needs: draft
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Update Rust
+        run: rustup update stable --no-self-update && rustup default stable
+      - run: cargo build --release --locked
+      # WiX 5: newer versions need a separate license agreement.
+      - name: Install WiX
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          echo "$USERPROFILE\\.dotnet\\tools" >> "$GITHUB_PATH"
+      - name: Package
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          name="headercrab-$version-windows-x64"
+          mkdir -p dist "$name"
+          cp target/release/headercrab.exe target/release/headercrab-gui.exe README.md CHANGELOG.md "$name/"
+          7z a "dist/$name.zip" "$name"
+          # Installer versions are numbers only, so 1.2.0-rc.1 installs as 1.2.0.
+          wix build packaging/windows/headercrab.wxs -arch x64 \
+            -d "Version=${version%%-*}" -d BinDir=target/release \
+            -o "dist/HeaderCrab-$version-x64.msi"
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber dist/*.zip dist/*.msi
+
+  linux:
+    name: Linux (.tar.gz and AppImage)
+    needs: draft
+    # The oldest Ubuntu runner, so the programs also run on older
+    # distributions (they need the glibc they were built against or newer).
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    env:
+      APPIMAGETOOL_URL: https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+      APPIMAGETOOL_SHA256: ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+      RUNTIME_URL: https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
+      RUNTIME_SHA256: 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The file dialog links to libwayland-client at build time.
+      - name: Install system libraries
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwayland-dev
+      - name: Update Rust
+        run: rustup update stable --no-self-update && rustup default stable
+      - run: cargo build --release --locked
+      - name: Package the .tar.gz
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          name="headercrab-$version-linux-x86_64"
+          mkdir -p dist "$name"
+          cp target/release/headercrab target/release/headercrab-gui README.md CHANGELOG.md \
+            packaging/linux/headercrab.desktop packaging/headercrab.svg "$name/"
+          tar -czf "dist/$name.tar.gz" "$name"
+      - name: Package the AppImage
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          curl -fsSL -o appimagetool "$APPIMAGETOOL_URL"
+          curl -fsSL -o runtime "$RUNTIME_URL"
+          echo "$APPIMAGETOOL_SHA256  appimagetool" | sha256sum -c -
+          echo "$RUNTIME_SHA256  runtime" | sha256sum -c -
+          chmod +x appimagetool
+          app=HeaderCrab.AppDir
+          install -Dm755 target/release/headercrab-gui "$app/usr/bin/headercrab-gui"
+          install -Dm644 packaging/linux/headercrab.desktop "$app/usr/share/applications/headercrab.desktop"
+          install -Dm644 packaging/headercrab.svg "$app/usr/share/icons/hicolor/scalable/apps/headercrab.svg"
+          cp packaging/linux/headercrab.desktop packaging/headercrab.svg "$app/"
+          ln -s headercrab.svg "$app/.DirIcon"
+          ln -s usr/bin/headercrab-gui "$app/AppRun"
+          # The runner has no FUSE, so the tool unpacks itself instead of mounting.
+          APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 ./appimagetool --no-appstream \
+            --runtime-file runtime "$app" "dist/HeaderCrab-$version-x86_64.AppImage"
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber dist/*.tar.gz dist/*.AppImage
+
+  publish:
+    name: Publish the release
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false

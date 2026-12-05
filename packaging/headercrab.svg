@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- HeaderCrab: a crab holding a tag. -->
+  <rect x="8" y="8" width="240" height="240" rx="48" fill="#1f2a44"/>
+  <g fill="none" stroke="#e8563f" stroke-width="12" stroke-linecap="round">
+    <!-- legs -->
+    <path d="M78 150 L46 170 M78 166 L50 194 M178 150 L210 170 M178 166 L206 194"/>
+    <!-- arms -->
+    <path d="M92 124 L70 96 M164 124 L186 96"/>
+    <!-- eye stalks -->
+    <path d="M110 112 V92 M146 112 V92"/>
+  </g>
+  <!-- claws -->
+  <path d="M70 100 C44 96 40 62 60 52 L72 76 L84 60 C96 76 90 98 70 100 Z" fill="#e8563f"/>
+  <path d="M186 100 C212 96 216 62 196 52 L184 76 L172 60 C160 76 166 98 186 100 Z" fill="#e8563f"/>
+  <!-- body -->
+  <ellipse cx="128" cy="150" rx="58" ry="40" fill="#e8563f"/>
+  <!-- eyes -->
+  <circle cx="110" cy="86" r="11" fill="#ffffff"/>
+  <circle cx="146" cy="86" r="11" fill="#ffffff"/>
+  <circle cx="112" cy="87" r="5" fill="#1f2a44"/>
+  <circle cx="148" cy="87" r="5" fill="#1f2a44"/>
+  <!-- tag on the body -->
+  <path d="M104 138 H144 L158 152 L144 166 H104 Z" fill="#f2b01e"/>
+  <circle cx="112" cy="152" r="5" fill="#1f2a44"/>
+</svg>

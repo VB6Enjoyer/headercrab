@@ -4,7 +4,12 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
-use headercrab_core::{Metadata, MetadataBackend, MetadataPatch, Result, WriteOptions};
+use headercrab_core::{
+    Field, ListField, MediaKind, Metadata, MetadataBackend, MetadataPatch, Query, Result,
+    WriteOptions,
+};
+
+mod wildcards;
 
 #[derive(Parser)]
 #[command(name = "headercrab", version, about)]
@@ -40,6 +45,32 @@ enum Command {
         #[command(flatten)]
         write: WriteArgs,
     },
+    /// Rename a tag in many files at once, merge several tags into one, or
+    /// remove a tag everywhere. With --authors, works on authors instead.
+    Rename {
+        /// The name to replace, ignoring case; repeat to merge several into one
+        #[arg(long = "from", value_name = "NAME", required = true)]
+        from: Vec<String>,
+        /// The new name; leave out to remove the names instead
+        #[arg(long, value_name = "NAME")]
+        to: Option<String>,
+        /// Rename authors instead of tags
+        #[arg(long)]
+        authors: bool,
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+        #[command(flatten)]
+        write: WriteArgs,
+    },
+    /// List the files that match a search, such as "tag:smug -tag:pov rating>=4"
+    /// (see the README for every term)
+    Find {
+        /// The search; quote it so the shell passes it as one argument
+        #[arg(allow_hyphen_values = true)]
+        query: String,
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+    },
 }
 
 #[derive(Args)]
@@ -52,7 +83,7 @@ struct Edits {
     /// Comments; use \n in the text for a line break
     #[arg(long)]
     comment: Option<String>,
-    /// 1–5 stars, or 0 to clear
+    /// 1â€“5 stars, or 0 to clear
     #[arg(long, value_parser = clap::value_parser!(u8).range(0..=5))]
     rating: Option<u8>,
     /// Replace all authors, separated by ';'
@@ -108,8 +139,12 @@ fn main() -> ExitCode {
         }
     };
 
+    // Wildcards that matched no file make the run fail, after the rest is done.
+    let mut all_matched = true;
+    let mut expand = |files| wildcards::expand(files, &mut all_matched);
+
     let ok = match cli.command {
-        Command::Get { files } => for_each(&files, |f| {
+        Command::Get { files } => for_each(&expand(files), |f| {
             let metadata = backend.read(f)?;
             print_metadata(f, &metadata);
             Ok(())
@@ -124,12 +159,49 @@ fn main() -> ExitCode {
                 eprintln!("error: nothing to change; see `headercrab set --help`");
                 return ExitCode::FAILURE;
             }
-            for_each(&files, |f| edit(&*backend, f, &patch, &write))
+            for_each(&expand(files), |f| {
+                edit(&*backend, f, &|m| m.apply(&patch), &write)
+            })
+        }
+        Command::Rename {
+            from,
+            to,
+            authors,
+            files,
+            write,
+        } => {
+            let (list, field) = if authors {
+                (ListField::Authors, Field::Authors)
+            } else {
+                (ListField::Tags, Field::Tags)
+            };
+            let rename = |m: &mut Metadata| {
+                Ok(if m.rename_items(list, &from, to.as_deref()) {
+                    vec![field]
+                } else {
+                    Vec::new()
+                })
+            };
+            for_each(&expand(files), |f| edit(&*backend, f, &rename, &write))
+        }
+        Command::Find { query, files } => {
+            let query = Query::parse(&query);
+            for_each(&expand(files), |f| {
+                let kind = MediaKind::from_path(f)
+                    .ok_or_else(|| headercrab_core::Error::Unsupported(f.to_path_buf()))?;
+                let name = f.file_name().unwrap_or_default().to_string_lossy();
+                if query.matches(&name, kind, &backend.read(f)?) {
+                    println!("{}", f.display());
+                }
+                Ok(())
+            })
         }
         Command::Copy { from, to, write } => match backend.read(&from) {
             Ok(source) => {
                 let patch = MetadataPatch::from_metadata(&source);
-                for_each(&to, |f| edit(&*backend, f, &patch, &write))
+                for_each(&expand(to), |f| {
+                    edit(&*backend, f, &|m| m.apply(&patch), &write)
+                })
             }
             Err(err) => {
                 eprintln!("error: {err}");
@@ -138,7 +210,7 @@ fn main() -> ExitCode {
         },
     };
 
-    if ok {
+    if ok && all_matched {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
@@ -152,9 +224,7 @@ fn open_backend() -> Result<Box<dyn MetadataBackend>> {
 
 #[cfg(not(windows))]
 fn open_backend() -> Result<Box<dyn MetadataBackend>> {
-    Err(headercrab_core::Error::Backend(
-        "this platform isn't supported yet (Linux support is planned)".into(),
-    ))
+    Ok(Box::new(headercrab_backend_portable::PortableBackend::new()))
 }
 
 /// Runs `action` on every file, reporting errors without stopping.
@@ -170,14 +240,16 @@ fn for_each(files: &[PathBuf], mut action: impl FnMut(&Path) -> Result<()>) -> b
     ok
 }
 
+/// Reads a file, applies `change` (which returns the fields it changed)
+/// and writes those fields back.
 fn edit(
     backend: &dyn MetadataBackend,
     file: &Path,
-    patch: &MetadataPatch,
+    change: &dyn Fn(&mut Metadata) -> Result<Vec<Field>>,
     options: &WriteArgs,
 ) -> Result<()> {
     let mut metadata = backend.read(file)?;
-    let changed = metadata.apply(patch)?;
+    let changed = change(&mut metadata)?;
     if changed.is_empty() {
         println!("{}: already up to date", file.display());
         return Ok(());
@@ -220,8 +292,8 @@ fn print_metadata(file: &Path, m: &Metadata) {
     } else {
         format!(
             "{}{} ({})",
-            "★".repeat(m.rating.into()),
-            "☆".repeat((5 - m.rating).into()),
+            "â˜…".repeat(m.rating.into()),
+            "â˜†".repeat((5 - m.rating).into()),
             m.rating
         )
     };

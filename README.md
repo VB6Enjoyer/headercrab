@@ -4,23 +4,40 @@ Edit the metadata of your JPG images and MP4 videos (Title, Subject, Rating, Tag
 
 On Windows, HeaderCrab writes through the Windows Property System, the same property handlers Explorer uses. What you write appears in Explorer's columns and search exactly as if Explorer had written it.
 
-> **Status:** early development. The desktop app and the command-line tool work on Windows; Linux support is planned.
+On Linux, HeaderCrab edits the files directly, writing each field in the same place inside the file that Windows does. Files tagged on Linux show their tags in Explorer, and the other way round.
+
+> **Status:** early development. The desktop app and the command-line tool work on Windows and Linux.
+
+## Install
+
+Download the latest version from the [Releases](https://github.com/VB6Enjoyer/headercrab/releases) page:
+
+| Download | What it is |
+|---|---|
+| `HeaderCrab-<version>-x64.msi` | Windows installer. Installs to Program Files, adds HeaderCrab to the Start menu and puts the `headercrab` command on PATH. Uninstall from Settings → Apps. |
+| `headercrab-<version>-windows-x64.zip` | Windows, nothing to install: unzip anywhere and run `headercrab-gui.exe`. |
+| `HeaderCrab-<version>-x86_64.AppImage` | Linux desktop app in one file: make it executable (`chmod +x`) and run it. |
+| `headercrab-<version>-linux-x86_64.tar.gz` | Linux desktop app and command-line tool, plus a `.desktop` file and icon to add it to your menu. |
+
+The Linux builds need a distribution from 2022 or later (glibc 2.35, as in Ubuntu 22.04 or Debian 12).
 
 ## Build
 
-Needs Rust (stable) and, on Windows, the Visual Studio C++ build tools.
+Needs Rust (stable) and, on Windows, the Visual Studio C++ build tools. On Linux, building needs the Wayland client library headers (`libwayland-dev` on Debian and Ubuntu, `wayland-devel` on Fedora).
 
 ```powershell
 cargo build --release
 ```
 
-This builds two programs: the desktop app `target\release\headercrab-gui.exe` and the command-line tool `target\release\headercrab.exe`.
+This builds two programs: the desktop app `target\release\headercrab-gui.exe` and the command-line tool `target\release\headercrab.exe`. On Linux they're `target/release/headercrab-gui` and `target/release/headercrab`.
+
+On Linux, video previews use `ffmpegthumbnailer` or `ffmpeg` if one is installed; without them, videos show no still frame but can still be edited.
 
 ## Desktop app
 
 Run `headercrab-gui`, then open a folder (**Open folder…**, Ctrl+O, or drag a folder or files onto the window). You can also pass a folder or file when starting it: `headercrab-gui D:\Pictures\Fanart`.
 
-- **File list** (left): click to select, Ctrl+click to add or remove, Shift+click for a range. Arrow keys, Page Up/Down and Home/End move through the list; Ctrl+A selects everything. Type in the filter box to search by name, tag, author, title or subject. Tick **Include subfolders** to list files in subfolders too.
+- **File list** (left): click to select, Ctrl+click to add or remove, Shift+click for a range. Arrow keys, Page Up/Down and Home/End move through the list; Ctrl+A selects everything. Type in the filter box to search by name, tag, author, title or subject, or with the terms under [Searching](#searching). Tick **Include subfolders** to list files in subfolders too.
 - **Preview** (centre): fits the pane; scroll to zoom, drag to pan, double-click to switch between fit and 100%. Videos show a still frame; **Open in player** plays them in your default player.
 - **Editor** (right): edit Title, Rating, Tags, Authors, Subject and Comments. Comments can hold several lines and any language, including Japanese. Type a tag or author and press Enter or a comma to add it; drag tags to reorder them; click × to remove one.
 
@@ -38,11 +55,41 @@ Every edit can be undone with Ctrl+Z and redone with Ctrl+Y, including edits to 
 
 Ctrl+C copies every field of the file in the preview. Ctrl+V pastes them onto the selected files, replacing what they had; Ctrl+Shift+V only adds the copied tags, keeping each file's own.
 
+### Searching
+
+The filter box finds files with every term you type. Hover over it for a reminder.
+
+| Term | Finds files that |
+|---|---|
+| `konata`, `"blue hair"` | have the word or phrase anywhere: name, title, subject, comments, tags or authors |
+| `tag:smug`, `tag:"blue hair"` | have that exact tag (ignoring case) |
+| `tag:blue*` | have a tag starting with "blue" |
+| `author:drawing193` | have that author (`author:draw*` works too) |
+| `title:text`, `subject:text`, `comment:text`, `name:text` | have the text in that field |
+| `rating:4`, `rating>=4`, `rating<3` | have that rating (0 means unrated) |
+| `is:untagged`, `is:unrated` | have no tags, no rating |
+| `has:comment`, `no:authors` | have something in a field, or nothing (also title, subject, tags, rating) |
+| `type:jpg`, `type:mp4` | are images, videos |
+| `-term` | **don't** match the term: `tag:smug -tag:pov` |
+
+### Searching every folder
+
+**Tools → Search all folders…** (Ctrl+Shift+F) searches every folder you've opened in HeaderCrab, with the same terms, without opening each one. Plain words also match folder names. **Open N files** shows the results in the main window to view and edit them.
+
+HeaderCrab keeps a list of the files it has read in a small database, updated whenever you open a folder or save. It lives in `%APPDATA%\HeaderCrab\data\library.sqlite` on Windows and `~/.local/share/headercrab/library.sqlite` on Linux; deleting it only empties the search until you open your folders again. Files you delete or move are dropped from it the next time you open their folder or search for them.
+
+### Managing tags
+
+**Tools → Manage tags…** lists every tag in the open files with how many files use it. Tick one to rename it in every file, tick several to merge them into one name, or remove them everywhere. **Possible duplicates** at the top groups names that are probably the same one spelled differently, such as "White hair", "white hair" and "white_hair", with a button to merge each group into the most used spelling. **Manage authors…** does the same for authors.
+
+Changes count as normal edits: they show as unsaved until you press **Save**, and Ctrl+Z undoes the whole rename at once.
+
 ### Keyboard shortcuts
 
 | Keys | Action |
 |---|---|
 | Ctrl+O | Open a folder |
+| Ctrl+Shift+F | Search all folders |
 | Ctrl+S | Save every changed file |
 | Ctrl+Z / Ctrl+Y | Undo / redo |
 | Ctrl+C, Ctrl+V, Ctrl+Shift+V | Copy metadata, paste it, add the copied tags |
@@ -76,13 +123,24 @@ headercrab copy konata_01.jpg konata_02.jpg konata_03.jpg
 
 # Preview a change without writing
 headercrab set konata_01.jpg --rating 3 --dry-run
+
+# Rename a tag in every file; repeat --from to merge several into one
+headercrab rename --from white_hair --from "white hair" --to "White hair" *.jpg
+
+# Remove a tag (leave out --to); --authors works on authors instead
+headercrab rename --from POV *.jpg *.mp4
+
+# List the files that match a search (same terms as the desktop app's filter)
+headercrab find "tag:smug -tag:pov rating>=4" *.jpg *.mp4
 ```
+
+File names can use the wildcards `*` (any characters) and `?` (one character), also in PowerShell and cmd: `*.jpg`, `konata_??.mp4`, `D:\Pictures\*.jpg`. Wildcards only work in the file name, not in folder names, and only match JPG and MP4 files.
 
 Tags and authors are separated with `;` and keep the order you give them. Duplicate tags are dropped, ignoring case.
 
 ### Saving safely
 
-Every save goes to a temporary copy next to the file (`~headercrab-<name>`). HeaderCrab reads the copy back to check every field, and only then swaps it in for the original. If anything fails (the file is open in another program, a field doesn't save, the file is read-only), the original stays exactly as it was. The temporary copy is always deleted, so HeaderCrab leaves no extra files behind.
+Every save goes to a temporary copy next to the file (`~headercrab-<name>`). HeaderCrab reads the copy back to check every field, and only then swaps it in for the original. If anything fails (the file is open in another program, a field doesn't save, the file is read-only), the original stays exactly as it was. The temporary copy is always deleted, so HeaderCrab leaves no extra files behind. On Linux the copy keeps the original's permissions.
 
 Saving updates the file's "Date modified", like Explorer does. Pass `--keep-date` to keep it as it was, so files sorted by date don't move around.
 
@@ -100,3 +158,16 @@ Pass `--backup` if you also want a permanent copy of the original, saved next to
 | Authors | `System.Author` |
 
 All six fields work on both JPG and MP4. If a file ever rejects a field, HeaderCrab says which one and leaves the file unchanged.
+
+On Linux, HeaderCrab writes the same data Windows writes, in the same places:
+
+| HeaderCrab | In a JPG | In an MP4 |
+|---|---|---|
+| Title | XMP `dc:title`; EXIF `XPTitle` and `ImageDescription` | `©nam` |
+| Subject | EXIF `XPSubject` | Microsoft `Xtra` box, `System.Subject` |
+| Rating | XMP `xmp:Rating` and `MicrosoftPhoto:Rating`; EXIF `Rating` and `RatingPercent` | `Xtra` box, `WM/SharedUserRating` |
+| Tags | XMP `dc:subject`; EXIF `XPKeywords` | `Xtra` box, `WM/Category` |
+| Comments | EXIF `XPComment` | `©cmt` |
+| Authors | XMP `dc:creator`; EXIF `XPAuthor` and `Artist` | `©ART` |
+
+Everything else in the file (other metadata, the image and video data) is copied unchanged. Fragmented MP4s (common for streamed and some screen-recorded video) can't be edited yet; Windows can't edit them either.
