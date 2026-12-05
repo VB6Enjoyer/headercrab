@@ -48,7 +48,7 @@ Changed files get a dot in the list. **Save** (Ctrl+S) writes them all; **Discar
 
 ### Suggestions
 
-As you type a tag, author or subject, matching names already used in the folder (or added by you before) pop up below the box. Use ↓/↑ to pick one and Enter or Tab to add it; Enter without picking adds exactly what you typed. With the box empty, a **Suggested** row offers the tags and authors you use most, one click each. HeaderCrab remembers the names you add between sessions, so they're offered in other folders too.
+As you type a tag, author or subject, matching names already used in the folder (or added by you before) pop up below the box. Use ↓/↑ to pick one and Enter or Tab to add it; Enter without picking adds what you typed. If that's a name you already have spelled differently, such as "Nier Automata" for "NieR:Automata", the spelling you have is used, so the same name doesn't end up spelled two ways. Names a typo away from what you typed are offered too. With the box empty, a **Suggested** row offers the tags and authors you use most, one click each. HeaderCrab remembers the names you add between sessions, so they're offered in other folders too.
 
 ### Undo, copy and paste
 
@@ -81,7 +81,7 @@ HeaderCrab keeps a list of the files it has read in a small database, updated wh
 
 ### Managing tags
 
-**Tools → Manage tags…** lists every tag in the open files with how many files use it. Tick one to rename it in every file, tick several to merge them into one name, or remove them everywhere. **Possible duplicates** at the top groups names that are probably the same one spelled differently, such as "White hair", "white hair" and "white_hair", with a button to merge each group into the most used spelling. **Manage authors…** does the same for authors.
+**Tools → Manage tags…** lists every tag in the open files with how many files use it. Tick one to rename it in every file, tick several to merge them into one name, or remove them everywhere. **Possible duplicates** at the top groups names that are probably the same one spelled differently, such as "White hair", "white hair" and "white_hair", or "NieR:Automata" and "Nier Automata" (case, spaces, punctuation and accents don't count), and names a typo apart, such as "Konata Izumi" and "Konata Izmui", with a button to merge each group into the most used spelling. **Manage authors…** does the same for authors.
 
 Changes count as normal edits: they show as unsaved until you press **Save**, and Ctrl+Z undoes the whole rename at once.
 

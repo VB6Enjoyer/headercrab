@@ -9,6 +9,7 @@ mod file_ops;
 mod history;
 mod images;
 mod library;
+mod names;
 mod platform;
 mod preview;
 mod scan;

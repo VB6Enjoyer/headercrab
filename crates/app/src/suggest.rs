@@ -3,6 +3,8 @@
 
 use std::collections::HashMap;
 
+use crate::names;
+
 /// How many remembered names are kept between sessions.
 const HISTORY_LIMIT: usize = 1000;
 
@@ -73,10 +75,18 @@ impl Vocabulary {
             })
     }
 
-    /// The known spelling of `name`, if it's known (ignoring case).
+    /// The known spelling of `name`, if it's known: ignoring case, or else
+    /// spaces, punctuation and accents too, so "Nier Automata" finds
+    /// "NieR:Automata" (the most used, if several match).
     pub fn known(&self, name: &str) -> Option<&str> {
+        if let Some(entry) = self.entries.get(&name.trim().to_lowercase()) {
+            return Some(entry.name.as_str());
+        }
+        let key = names::loose_key(name);
         self.entries
-            .get(&name.trim().to_lowercase())
+            .values()
+            .filter(|e| names::loose_key(&e.name) == key)
+            .max_by(|a, b| a.score().cmp(&b.score()).then_with(|| b.name.cmp(&a.name)))
             .map(|e| e.name.as_str())
     }
 
@@ -88,6 +98,7 @@ impl Vocabulary {
         if query.is_empty() {
             return Vec::new();
         }
+        let loose_query = names::loose_key(&query);
         let mut found: Vec<(u8, &Entry)> = self
             .entries
             .iter()
@@ -99,8 +110,11 @@ impl Vocabulary {
                     .any(|word| word.starts_with(&query))
                 {
                     1
-                } else if key.contains(&query) {
+                } else if key.contains(&query) || names::loose_key(key).contains(&loose_query) {
                     2
+                } else if names::similar(&names::loose_key(key), &loose_query) {
+                    // A typo away, such as "Konata Izmui" for "Konata Izumi".
+                    3
                 } else {
                     return None;
                 };
@@ -206,6 +220,7 @@ mod tests {
         let v = vocab();
         assert_eq!(v.known("blue HAIR"), Some("Blue hair"));
         assert_eq!(v.known("Red hair"), None);
+        assert_eq!(v.known("blue-hair"), Some("Blue hair"));
     }
 
     #[test]
