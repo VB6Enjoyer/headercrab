@@ -11,6 +11,7 @@ mod library;
 mod platform;
 mod preview;
 mod scan;
+mod sorting;
 mod suggest;
 mod tag_sets;
 mod tags;

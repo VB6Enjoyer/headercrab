@@ -3,7 +3,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use eframe::egui::{
     self, Align, Align2, Color32, FontId, Id, Key, Layout, Modifiers, RichText, Sense,
@@ -21,6 +21,7 @@ use crate::library::Library;
 use crate::platform;
 use crate::preview::PreviewView;
 use crate::scan::{self, FileEntry};
+use crate::sorting::{self, Sort, SortBy};
 use crate::suggest::Vocabulary;
 use crate::tag_sets::{self, TagSets};
 use crate::tags::{Rename, TagManager};
@@ -117,6 +118,9 @@ pub struct HeaderCrabApp {
     files: Vec<FileEntry>,
     known: HashSet<PathBuf>,
     filter: String,
+    sort: Sort,
+    /// Indices into `files` in sorted order, filtered or not.
+    order: Vec<usize>,
     /// Indices into `files` that pass the filter, in display order.
     view: Vec<usize>,
     selected: BTreeSet<usize>,
@@ -178,6 +182,12 @@ impl HeaderCrabApp {
             TagSets::from_storage(get("tag_sets").as_deref(), get("tag_set_active").as_deref());
         tag_sets.shown = flag("tag_sets_shown", true);
         tag_sets.keep_sorted = flag("keep_tags_sorted", false);
+        let sort = Sort {
+            by: get("sort_by")
+                .and_then(|key| SortBy::from_key(&key))
+                .unwrap_or(SortBy::Name),
+            descending: flag("sort_descending", false),
+        };
 
         let mut app = HeaderCrabApp {
             meta: MetadataWorker::start(cc.egui_ctx.clone()),
@@ -187,6 +197,8 @@ impl HeaderCrabApp {
             files: Vec::new(),
             known: HashSet::new(),
             filter: String::new(),
+            sort,
+            order: Vec::new(),
             view: Vec::new(),
             selected: BTreeSet::new(),
             anchor: None,
@@ -290,7 +302,7 @@ impl HeaderCrabApp {
         self.anchor = None;
         self.focus = None;
         self.title_dirty = true;
-        self.rebuild_view();
+        self.resort();
 
         for file in &self.files {
             self.meta.read(file.path.clone(), false);
@@ -322,10 +334,25 @@ impl HeaderCrabApp {
 
     // ----- Selection -----
 
+    /// Puts the files in the chosen order. Done when the order is chosen and
+    /// when files finish loading, not on every edit, so files don't jump
+    /// around while you work on them.
+    fn resort(&mut self) {
+        let (drafts, saved) = (&self.drafts, &self.saved);
+        self.order = sorting::order(&self.files, self.sort, |path| {
+            drafts.get(path).or_else(|| saved.get(path))
+        });
+        self.rebuild_view();
+        self.scroll_to_focus = true;
+    }
+
     fn rebuild_view(&mut self) {
         let query = Query::parse(&self.filter);
         let empty = Metadata::default();
-        self.view = (0..self.files.len())
+        self.view = self
+            .order
+            .iter()
+            .copied()
             .filter(|&i| {
                 if query.is_empty() {
                     return true;
@@ -898,6 +925,13 @@ impl HeaderCrabApp {
         if loaded && !self.filter.trim().is_empty() {
             self.rebuild_view();
         }
+        // Sorting by metadata waits for every file to be read.
+        if loaded
+            && self.sort.by.needs_metadata()
+            && self.saved.len() + self.load_errors.len() >= self.files.len()
+        {
+            self.resort();
+        }
         if finished && self.saving.is_empty() && !self.status.as_ref().is_some_and(|s| s.error) {
             let n = self.saved_batch;
             self.set_status(format!("Saved {n} file{}.", plural(n)), false);
@@ -1332,6 +1366,7 @@ impl HeaderCrabApp {
             return;
         }
 
+        self.sort_bar(ui);
         let row_step = ROW_HEIGHT + ui.spacing().item_spacing.y;
         let mut scroll = egui::ScrollArea::vertical().auto_shrink(false);
         if self.scroll_to_focus {
@@ -1350,6 +1385,7 @@ impl HeaderCrabApp {
             }
         }
 
+        let now = SystemTime::now();
         let mut clicked: Option<(usize, Modifiers)> = None;
         let mut rows_shown: Vec<(usize, egui::Response)> = Vec::new();
         // Also take the modifiers carried by this frame's click events: a quick
@@ -1425,9 +1461,32 @@ impl HeaderCrabApp {
                         Color32::from_rgb(0xF2, 0xB0, 0x1E),
                     );
                 }
+                // The value the list is sorted by, faint, at the right.
+                let mut right = rect.right() - 6.0 - stars_width;
+                let value = sorting::shown_value(self.sort.by, file, self.current(&file.path), now);
+                if let Some(value) = value {
+                    let galley = painter.layout_no_wrap(
+                        value,
+                        FontId::proportional(12.0),
+                        visuals.weak_text_color(),
+                    );
+                    let width = galley.size().x.min(rect.width() * 0.45);
+                    let left = right - width;
+                    let clip = egui::Rect::from_min_max(
+                        egui::pos2(left, rect.top()),
+                        egui::pos2(right, rect.bottom()),
+                    );
+                    let y = rect.center().y - galley.size().y / 2.0;
+                    ui.painter_at(clip).galley(
+                        egui::pos2(left, y),
+                        galley,
+                        visuals.weak_text_color(),
+                    );
+                    right = left - 8.0;
+                }
                 let text_clip = egui::Rect::from_min_max(
                     egui::pos2(x, rect.top()),
-                    egui::pos2(rect.right() - 6.0 - stars_width, rect.bottom()),
+                    egui::pos2(right, rect.bottom()),
                 );
                 ui.painter_at(text_clip).text(
                     egui::pos2(x, rect.center().y),
@@ -1461,6 +1520,39 @@ impl HeaderCrabApp {
                 self.select_only(index);
             }
             response.context_menu(|ui| self.edit_menu_items(ui));
+        }
+    }
+
+    /// "Sort by" above the file list.
+    fn sort_bar(&mut self, ui: &mut egui::Ui) {
+        let before = self.sort;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Sort by").weak());
+            let mut by = self.sort.by;
+            egui::ComboBox::from_id_salt("sort_by")
+                .selected_text(by.label())
+                .show_ui(ui, |ui| {
+                    for option in SortBy::ALL {
+                        ui.selectable_value(&mut by, option, option.label());
+                    }
+                });
+            if by != self.sort.by {
+                self.sort = Sort {
+                    by,
+                    descending: by.descending_by_default(),
+                };
+            }
+            let direction = self.sort.by.direction_label(self.sort.descending);
+            if ui
+                .button(direction)
+                .on_hover_text("Click to reverse the order")
+                .clicked()
+            {
+                self.sort.descending = !self.sort.descending;
+            }
+        });
+        if self.sort != before {
+            self.resort();
         }
     }
 
@@ -1673,7 +1765,7 @@ impl HeaderCrabApp {
                 "{} × {}  ·  {}  ·  {}",
                 preview.original_size[0],
                 preview.original_size[1],
-                human_size(preview.file_size),
+                sorting::human_size(preview.file_size),
                 if file.kind == MediaKind::Mp4 {
                     "video frame".to_string()
                 } else {
@@ -1878,6 +1970,8 @@ impl eframe::App for HeaderCrabApp {
         storage.set_string("tag_set_active", active);
         storage.set_string("tag_sets_shown", flag(self.tag_sets.shown));
         storage.set_string("keep_tags_sorted", flag(self.tag_sets.keep_sorted));
+        storage.set_string("sort_by", self.sort.by.key().to_string());
+        storage.set_string("sort_descending", flag(self.sort.descending));
         if let Some(folder) = &self.settings.last_folder {
             storage.set_string("last_folder", folder.to_string_lossy().into_owned());
         }
@@ -2006,18 +2100,6 @@ fn plural(n: usize) -> &'static str {
         ""
     } else {
         "s"
-    }
-}
-
-fn human_size(bytes: u64) -> String {
-    const KB: f64 = 1024.0;
-    let b = bytes as f64;
-    if b >= KB * KB * KB {
-        format!("{:.1} GB", b / (KB * KB * KB))
-    } else if b >= KB * KB {
-        format!("{:.1} MB", b / (KB * KB))
-    } else {
-        format!("{:.0} KB", (b / KB).max(1.0))
     }
 }
 
