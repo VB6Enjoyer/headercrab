@@ -8,6 +8,19 @@ On Linux, HeaderCrab edits the files directly, writing each field in the same pl
 
 > **Status:** early development. The desktop app and the command-line tool work on Windows and Linux.
 
+## Install
+
+Download the latest version from the [Releases](https://github.com/VB6Enjoyer/headercrab/releases) page:
+
+| Download | What it is |
+|---|---|
+| `HeaderCrab-<version>-x64.msi` | Windows installer. Installs to Program Files, adds HeaderCrab to the Start menu and puts the `headercrab` command on PATH. Uninstall from Settings → Apps. |
+| `headercrab-<version>-windows-x64.zip` | Windows, nothing to install: unzip anywhere and run `headercrab-gui.exe`. |
+| `HeaderCrab-<version>-x86_64.AppImage` | Linux desktop app in one file: make it executable (`chmod +x`) and run it. |
+| `headercrab-<version>-linux-x86_64.tar.gz` | Linux desktop app and command-line tool, plus a `.desktop` file and icon to add it to your menu. |
+
+The Linux builds need a distribution from 2022 or later (glibc 2.35, as in Ubuntu 22.04 or Debian 12).
+
 ## Build
 
 Needs Rust (stable) and, on Windows, the Visual Studio C++ build tools. On Linux, building needs the Wayland client library headers (`libwayland-dev` on Debian and Ubuntu, `wayland-devel` on Fedora).

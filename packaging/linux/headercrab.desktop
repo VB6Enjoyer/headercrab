@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=HeaderCrab
+GenericName=Metadata editor
+Comment=Edit the title, tags, rating and other metadata of photos and videos
+Exec=headercrab-gui %f
+Icon=headercrab
+Terminal=false
+Categories=Graphics;Photography;
+MimeType=image/jpeg;video/mp4;
+Keywords=metadata;tags;rating;exif;xmp;

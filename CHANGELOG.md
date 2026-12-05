@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Downloads for every release (`.github/workflows/release.yml`, `packaging/`): a Windows installer (`.msi`, adds a Start menu shortcut and the `headercrab` command to PATH), a portable Windows `.zip`, a Linux AppImage and a Linux `.tar.gz` with a `.desktop` file and icon. Pushing a `v*` tag builds them and publishes the release, with notes from this changelog.
 - Search all folders in the desktop app (**Tools → Search all folders…**, Ctrl+Shift+F): finds files in every folder opened before, using a small index (`crates/index`) kept in `library.sqlite` in the app's data folder and updated as folders are opened and files saved.
 - Tag manager in the desktop app (**Tools → Manage tags…** / **Manage authors…**, `crates/app/src/tags.rs`): lists every tag or author in the open files with how many use it, to rename, merge or remove them in every file at once, as one undoable edit. It also groups likely duplicates (such as "White hair", "white hair" and "white_hair") with a one-click merge.
 - Search terms in the desktop app's filter box (`crates/core/src/query.rs`): `tag:smug`, `tag:blue*`, `author:`, `title:`, `rating>=4`, `is:untagged`, `is:unrated`, `has:`/`no:` a field, `type:mp4`, quoted phrases, and `-` to leave matches out, such as `tag:smug -tag:pov rating>=4`.
