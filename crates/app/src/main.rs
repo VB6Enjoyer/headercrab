@@ -5,6 +5,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod explorer_menu;
 mod file_ops;
 mod history;
 mod images;

@@ -14,6 +14,7 @@ use headercrab_core::{
     WriteOptions,
 };
 
+use crate::explorer_menu;
 use crate::file_ops;
 use crate::history::{Change, History};
 
@@ -174,6 +175,9 @@ pub struct HeaderCrabApp {
     tag_sets: TagSets,
     library: Library,
     rename: Option<RenameDialog>,
+    /// Whether Explorer's menu has "Open with HeaderCrab", checked the
+    /// first time Settings opens.
+    explorer_menu: Option<explorer_menu::Status>,
 
     status: Option<Status>,
     pending: Option<Pending>,
@@ -255,6 +259,7 @@ impl HeaderCrabApp {
                 eframe::storage_dir("HeaderCrab").map(|dir| dir.join("library.sqlite")),
             ),
             rename: None,
+            explorer_menu: None,
             status: None,
             pending: None,
             after_save: None,
@@ -262,10 +267,18 @@ impl HeaderCrabApp {
             title_dirty: true,
         };
         if let Some(path) = initial {
+            let path = std::path::absolute(&path).unwrap_or(path);
             if path.is_dir() {
                 app.open(OpenRequest::Folder(path));
             } else {
-                app.open(OpenRequest::Files(vec![path]));
+                // One picture or video opens its folder, with it selected.
+                if let Some(folder) = path.parent() {
+                    app.open(OpenRequest::Folder(folder.to_path_buf()));
+                }
+                match app.files.iter().position(|f| f.path == path) {
+                    Some(index) => app.select_only(index),
+                    None => app.open(OpenRequest::Files(vec![path])),
+                }
             }
         }
         app
@@ -1808,6 +1821,44 @@ impl HeaderCrabApp {
         }
     }
 
+    /// The Settings checkbox for "Open with HeaderCrab" in Explorer.
+    fn explorer_menu_setting(&mut self, ui: &mut egui::Ui) {
+        let status = *self.explorer_menu.get_or_insert_with(explorer_menu::status);
+        let text = format!("\"{}\" in Explorer", explorer_menu::LABEL);
+        if status.for_everyone {
+            ui.add_enabled(false, egui::Checkbox::new(&mut true, text))
+                .on_disabled_hover_text(
+                    "Added by the installer. Uninstalling HeaderCrab takes it away.",
+                );
+            return;
+        }
+        let mut on = status.for_you;
+        let response = ui.checkbox(&mut on, text).on_hover_text(
+            "Adds it to the right-click menu of folders and of JPG and MP4 files, \
+             for your account only. On Windows 11 it's under \"Show more options\".",
+        );
+        if response.changed() {
+            match explorer_menu::set_for_you(on) {
+                Ok(()) => {
+                    self.explorer_menu = Some(explorer_menu::Status {
+                        for_you: on,
+                        ..status
+                    });
+                    let done = if on {
+                        "Added \"Open with HeaderCrab\" to Explorer's menu."
+                    } else {
+                        "Took \"Open with HeaderCrab\" out of Explorer's menu."
+                    };
+                    self.set_status(done.into(), false);
+                }
+                Err(err) => {
+                    self.explorer_menu = None;
+                    self.set_status(format!("Couldn't change Explorer's menu: {err}"), true);
+                }
+            }
+        }
+    }
+
     // ----- UI -----
 
     fn toolbar(&mut self, ui: &mut egui::Ui) {
@@ -1867,6 +1918,10 @@ impl HeaderCrabApp {
                         &mut self.settings.keep_date,
                         "Keep \"Date modified\" when saving",
                     );
+                    if cfg!(windows) {
+                        ui.separator();
+                        self.explorer_menu_setting(ui);
+                    }
                 });
                 let unsaved = self.drafts.len();
                 let label = if unsaved > 0 {

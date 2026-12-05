@@ -14,8 +14,8 @@ Download the latest version from the [Releases](https://github.com/VB6Enjoyer/he
 
 | Download | What it is |
 |---|---|
-| `HeaderCrab-<version>-x64.msi` | Windows installer. Installs to Program Files, adds HeaderCrab to the Start menu and puts the `headercrab` command on PATH. Uninstall from Settings → Apps. |
-| `headercrab-<version>-windows-x64.zip` | Windows, nothing to install: unzip anywhere and run `headercrab-gui.exe`. |
+| `HeaderCrab-<version>-x64.msi` | Windows installer. Installs to Program Files, adds HeaderCrab to the Start menu and **Open with HeaderCrab** to Explorer's right-click menu, and puts the `headercrab` command on PATH. Uninstall from Settings → Apps. |
+| `headercrab-<version>-windows-x64.zip` | Windows, nothing to install: unzip anywhere and run `headercrab-gui.exe`. To get **Open with HeaderCrab** in Explorer's right-click menu, tick it under **Settings** in the app (just for your account, no admin rights needed); untick it before deleting the folder. |
 | `HeaderCrab-<version>-x86_64.AppImage` | Linux desktop app in one file: make it executable (`chmod +x`) and run it. |
 | `headercrab-<version>-linux-x86_64.tar.gz` | Linux desktop app and command-line tool, plus a `.desktop` file and icon to add it to your menu. |
 
@@ -35,7 +35,9 @@ On Linux, video previews use `ffmpegthumbnailer` or `ffmpeg` if one is installed
 
 ## Desktop app
 
-Run `headercrab-gui`, then open a folder (**Open folder…**, Ctrl+O, or drag a folder or files onto the window; the window says what dropping will open). Dropping several folders, or folders and files, opens all their files together in one list, each labelled with its folder. You can also pass a folder or file when starting it: `headercrab-gui D:\Pictures\Fanart`.
+Run `headercrab-gui`, then open a folder (**Open folder…**, Ctrl+O, or drag a folder or files onto the window; the window says what dropping will open). Dropping several folders, or folders and files, opens all their files together in one list, each labelled with its folder. You can also pass a folder or file when starting it: `headercrab-gui D:\Pictures\Fanart`. A single picture or video opens its folder with that file selected.
+
+On Windows, **Open with HeaderCrab** in Explorer's right-click menu opens a folder (right-click it, or the empty space inside it) or a JPG or MP4 in its folder. On Windows 11 it's under **Show more options**. The installer adds it; with the portable zip, tick it under **Settings**.
 
 - **File list** (left): click to select, Ctrl+click to add or remove, Shift+click for a range. Arrow keys, Page Up/Down and Home/End move through the list; Ctrl+A selects everything. Type in the filter box to search by name, tag, author, title or subject, or with the terms under [Searching](#searching). Tick **Include subfolders** to list files in subfolders too. **Sort by** above the list orders it by name, date modified, size, type, rating, title, subject, authors or number of tags, and the button beside it reverses the order; the value it sorts by shows faintly beside each name. Names sort the way Explorer sorts them, so `konata_2` comes before `konata_10`. The order updates when you choose it and when the folder finishes loading, not while you edit, so files don't jump away as you tag them. **Refresh** (F5) looks at the folder again after files were added, deleted or changed elsewhere, such as in Explorer: it keeps your unsaved edits, and for a file changed on disk keeps the fields you edited and takes the rest from the file.
 - **Renaming and moving files** (**File** menu, or right-click in the list): **Rename…** (Shift+F2) renames one file, or several at once by a pattern: `#` is a number (`##` pads it to two digits, counting from **Start at**) and `*` is the file's current name, so `konata_##` gives `konata_01`, `konata_02`… in the list's order. **Move to** moves the selected files to a folder, with the last folders used one click away. Neither ever replaces an existing file, unsaved edits go with the file, and both can be undone with Ctrl+Z. **Show in Explorer** opens the file's folder with it selected.
