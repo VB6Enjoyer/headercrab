@@ -14,6 +14,7 @@ use headercrab_core::{
     WriteOptions,
 };
 
+use crate::file_ops;
 use crate::history::{Change, History};
 
 use crate::images::ImageLoader;
@@ -93,7 +94,19 @@ struct Settings {
     preview_left: bool,
     keep_date: bool,
     recursive: bool,
+    /// Folders files were last moved to, newest first.
+    recent_moves: Vec<PathBuf>,
     last_folder: Option<PathBuf>,
+}
+
+/// The Rename dialog: one file, or several by a pattern.
+struct RenameDialog {
+    /// In the list's order.
+    paths: Vec<PathBuf>,
+    text: String,
+    start: u64,
+    /// Focus the text box (first frame only).
+    focus: bool,
 }
 
 /// Metadata copied with Ctrl+C, to paste onto other files.
@@ -160,6 +173,7 @@ pub struct HeaderCrabApp {
     tag_manager: TagManager,
     tag_sets: TagSets,
     library: Library,
+    rename: Option<RenameDialog>,
 
     status: Option<Status>,
     pending: Option<Pending>,
@@ -178,6 +192,14 @@ impl HeaderCrabApp {
             preview_left: flag("preview_left", true),
             keep_date: flag("keep_date", false),
             recursive: flag("recursive", false),
+            recent_moves: get("recent_moves")
+                .map(|s| {
+                    s.lines()
+                        .filter(|l| !l.is_empty())
+                        .map(PathBuf::from)
+                        .collect()
+                })
+                .unwrap_or_default(),
             last_folder: get("last_folder").map(PathBuf::from),
         };
         let mut tag_sets =
@@ -232,6 +254,7 @@ impl HeaderCrabApp {
                 cc.egui_ctx.clone(),
                 eframe::storage_dir("HeaderCrab").map(|dir| dir.join("library.sqlite")),
             ),
+            rename: None,
             status: None,
             pending: None,
             after_save: None,
@@ -342,14 +365,40 @@ impl HeaderCrabApp {
     /// Looks at the folder again (F5): adds new files, drops ones that are
     /// gone, and re-reads ones changed on disk, keeping unsaved edits.
     fn refresh(&mut self) {
+        let Some((added, gone, lost_edits)) = self.rescan_list() else {
+            return;
+        };
+        let mut parts = Vec::new();
+        if added > 0 {
+            parts.push(format!("{added} new"));
+        }
+        if gone > 0 {
+            parts.push(format!("{gone} gone"));
+        }
+        let mut text = if parts.is_empty() {
+            "Refreshed: no files added or removed.".to_string()
+        } else {
+            format!("Refreshed: {}.", parts.join(", "))
+        };
+        if lost_edits > 0 {
+            text.push_str(&format!(
+                " {lost_edits} of the files gone had unsaved changes, which were dropped."
+            ));
+        }
+        self.set_status(text, lost_edits > 0);
+    }
+
+    /// Lists the files again. Returns how many were added, how many left,
+    /// and how many of those had unsaved changes.
+    fn rescan_list(&mut self) -> Option<(usize, usize, usize)> {
         let files = match &self.source {
-            Source::Nothing => return,
+            Source::Nothing => return None,
             Source::Folder(folder) => match scan::scan_folder(folder, self.settings.recursive) {
                 Ok(files) => files,
                 Err(err) => {
                     let message = format!("Couldn't read {}: {err}", folder.display());
                     self.set_status(message, true);
-                    return;
+                    return None;
                 }
             },
             Source::Files => scan::from_paths(self.files.iter().map(|f| f.path.clone())),
@@ -388,25 +437,372 @@ impl HeaderCrabApp {
         }
         self.preview_focus = None;
         self.editor_for.clear();
+        Some((added, gone, lost_edits))
+    }
 
-        let mut parts = Vec::new();
-        if added > 0 {
-            parts.push(format!("{added} new"));
+    // ----- Renaming and moving -----
+
+    /// Whether a file at `path` would still be in the list.
+    fn stays_listed(&self, path: &Path) -> bool {
+        match &self.source {
+            Source::Folder(root) => {
+                path.parent() == Some(root.as_path())
+                    || (self.settings.recursive && path.starts_with(root))
+            }
+            _ => true,
         }
-        if gone > 0 {
-            parts.push(format!("{gone} gone"));
+    }
+
+    /// Reasons the files can't be renamed or moved as asked.
+    fn check_relocate(&self, moves: &[(PathBuf, PathBuf)]) -> Result<(), String> {
+        if moves.iter().any(|(from, _)| self.saving.contains(from)) {
+            return Err("Wait for saving to finish first.".into());
         }
-        let mut text = if parts.is_empty() {
-            "Refreshed: no files added or removed.".to_string()
-        } else {
-            format!("Refreshed: {}.", parts.join(", "))
-        };
-        if lost_edits > 0 {
-            text.push_str(&format!(
-                " {lost_edits} of the files gone had unsaved changes, which were dropped."
+        let edited = moves
+            .iter()
+            .filter(|(from, to)| self.drafts.contains_key(from) && !self.stays_listed(to))
+            .count();
+        if edited > 0 {
+            return Err(format!(
+                "Save or discard the changes to {edited} file{} first: {} would leave the list.",
+                plural(edited),
+                if edited == 1 { "it" } else { "they" }
             ));
         }
-        self.set_status(text, lost_edits > 0);
+        let problems = file_ops::conflicts(moves);
+        if let Some(first) = problems.first() {
+            return Err(format!("{first}{}.", and_more(problems.len())));
+        }
+        Ok(())
+    }
+
+    /// Renames or moves files on disk, and follows them in the list and in
+    /// undo. Returns whether every file moved; errors go to the status line.
+    fn relocate(&mut self, moves: &[(PathBuf, PathBuf)], record: Option<String>) -> bool {
+        let (done, errors) = file_ops::execute(moves);
+        if !done.is_empty() {
+            self.follow_moves(&done);
+            if let Some(label) = record {
+                self.history.record_moves(label, done);
+            }
+            self.rescan_list();
+        }
+        if let Some(first) = errors.first() {
+            self.set_status(format!("{first}{}", and_more(errors.len())), true);
+        }
+        errors.is_empty()
+    }
+
+    /// Moves everything known about each file to its new path.
+    fn follow_moves(&mut self, done: &[(PathBuf, PathBuf)]) {
+        let renamed: HashMap<PathBuf, PathBuf> = done.iter().cloned().collect();
+        for (from, to) in done {
+            if let Some(m) = self.saved.remove(from) {
+                self.saved.insert(to.clone(), m);
+            }
+            if let Some(m) = self.drafts.remove(from) {
+                self.drafts.insert(to.clone(), m);
+            }
+            if let Some(e) = self.load_errors.remove(from) {
+                self.load_errors.insert(to.clone(), e);
+            }
+            if let Some(p) = self.previews.remove(from) {
+                self.previews.insert(to.clone(), p);
+            }
+            if let Some(e) = self.preview_errors.remove(from) {
+                self.preview_errors.insert(to.clone(), e);
+            }
+            if self.known.remove(from) {
+                self.known.insert(to.clone());
+            }
+            // Its metadata was being read under the old name; ask again.
+            if self.reading.remove(from) {
+                self.read_metadata(to.clone(), false);
+            }
+        }
+        for file in &mut self.files {
+            if let Some(to) = renamed.get(&file.path) {
+                file.path.clone_from(to);
+            }
+        }
+        if let Some(to) = self.preview_for.as_ref().and_then(|p| renamed.get(p)) {
+            self.preview_for = Some(to.clone());
+        }
+        self.editor_for.clear();
+        self.history.rename_paths(&renamed);
+        let indexed = done
+            .iter()
+            .filter_map(|(_, to)| self.saved.get(to).map(|m| (to.clone(), m.clone())))
+            .collect();
+        self.library.update(indexed);
+    }
+
+    /// The selected files, in the list's order.
+    fn selected_in_order(&self) -> Vec<PathBuf> {
+        self.view
+            .iter()
+            .filter(|i| self.selected.contains(i))
+            .map(|&i| self.files[i].path.clone())
+            .collect()
+    }
+
+    fn start_rename(&mut self) {
+        let paths = self.selected_in_order();
+        let Some(first) = paths.first() else {
+            return;
+        };
+        let stem = file_ops::stem(first);
+        let text = if paths.len() == 1 {
+            stem
+        } else {
+            file_ops::suggest_pattern(&stem, paths.len())
+        };
+        self.rename = Some(RenameDialog {
+            paths,
+            text,
+            start: 1,
+            focus: true,
+        });
+    }
+
+    fn rename_dialog(&mut self, ctx: &egui::Context) {
+        let Some(mut dialog) = self.rename.take() else {
+            return;
+        };
+        let count = dialog.paths.len();
+        let stems: Vec<String> = dialog.paths.iter().map(|p| file_ops::stem(p)).collect();
+        let names = if count == 1 {
+            file_ops::check_name(&dialog.text).map(|()| vec![dialog.text.clone()])
+        } else {
+            file_ops::pattern_names(&dialog.text, &stems, dialog.start)
+        };
+        let moves: Result<Vec<(PathBuf, PathBuf)>, String> = names.map(|names| {
+            dialog
+                .paths
+                .iter()
+                .zip(names)
+                .map(|(path, name)| (path.clone(), file_ops::with_stem(path, &name)))
+                .collect()
+        });
+        let problem = match &moves {
+            Err(problem) => Some(problem.clone()),
+            Ok(moves) => self.check_relocate(moves).err(),
+        };
+
+        let mut apply = false;
+        let mut close = false;
+        let modal = egui::Modal::new(Id::unique("rename")).show(ctx, |ui| {
+            ui.set_width(440.0);
+            let heading = if count == 1 {
+                "Rename file".to_string()
+            } else {
+                format!("Rename {count} files")
+            };
+            ui.label(RichText::new(heading).strong().size(16.0));
+            ui.add_space(6.0);
+            let extension = dialog.paths[0]
+                .extension()
+                .map(|e| format!(".{}", e.to_string_lossy()))
+                .unwrap_or_default();
+            let output = ui
+                .horizontal(|ui| {
+                    let output = egui::TextEdit::singleline(&mut dialog.text)
+                        .desired_width(320.0)
+                        .show(ui);
+                    if count == 1 {
+                        ui.label(extension);
+                    }
+                    output
+                })
+                .inner;
+            if dialog.focus {
+                dialog.focus = false;
+                output.response.request_focus();
+                let mut state = output.state.clone();
+                let end = egui::text::CCursor::new(dialog.text.chars().count());
+                state
+                    .cursor
+                    .set_char_range(Some(egui::text::CCursorRange::two(
+                        egui::text::CCursor::new(0),
+                        end,
+                    )));
+                state.store(ui.ctx(), output.response.id);
+            }
+            let entered = output.response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            if count > 1 {
+                ui.horizontal(|ui| {
+                    ui.label("Start at");
+                    ui.add(egui::DragValue::new(&mut dialog.start).range(0..=9_999_999));
+                });
+                ui.label(
+                    RichText::new(
+                        "# is the number (## pads it to two digits), * is the file's \
+                         current name. Files are numbered in the list's order and keep \
+                         their extensions.",
+                    )
+                    .weak(),
+                );
+                if let Ok(moves) = &moves {
+                    ui.add_space(4.0);
+                    for (from, to) in moves.iter().take(5) {
+                        ui.label(format!(
+                            "{}  →  {}",
+                            from.file_name().unwrap_or_default().to_string_lossy(),
+                            to.file_name().unwrap_or_default().to_string_lossy()
+                        ));
+                    }
+                    if moves.len() > 5 {
+                        ui.label(RichText::new(format!("…and {} more", moves.len() - 5)).weak());
+                    }
+                }
+            }
+            if let Some(problem) = &problem {
+                ui.add_space(4.0);
+                ui.colored_label(ui.visuals().error_fg_color, problem);
+            }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(problem.is_none(), egui::Button::new("Rename"))
+                    .clicked()
+                {
+                    apply = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    close = true;
+                }
+            });
+            if entered && problem.is_none() {
+                apply = true;
+            }
+        });
+        if modal.should_close() {
+            close = true;
+        }
+
+        if apply {
+            if let Ok(moves) = moves {
+                let changed = moves.iter().filter(|(a, b)| a != b).count();
+                let label = if count == 1 {
+                    format!("Rename to {}", dialog.text)
+                } else {
+                    format!("Rename {count} files")
+                };
+                if changed > 0 && self.relocate(&moves, Some(label)) {
+                    self.set_status(format!("Renamed {changed} file{}.", plural(changed)), false);
+                }
+            }
+        } else if !close {
+            self.rename = Some(dialog);
+        }
+    }
+
+    fn pick_move_folder(&mut self) {
+        let start = self
+            .settings
+            .recent_moves
+            .first()
+            .cloned()
+            .or_else(|| match &self.source {
+                Source::Folder(folder) => Some(folder.clone()),
+                _ => None,
+            });
+        let mut dialog = rfd::FileDialog::new().set_title("Move to folder");
+        if let Some(dir) = start {
+            dialog = dialog.set_directory(dir);
+        }
+        if let Some(folder) = dialog.pick_folder() {
+            self.move_selected(folder);
+        }
+    }
+
+    fn move_selected(&mut self, folder: PathBuf) {
+        let moves: Vec<(PathBuf, PathBuf)> = self
+            .selected_in_order()
+            .into_iter()
+            .filter_map(|path| {
+                let to = folder.join(path.file_name()?);
+                (to != path).then_some((path, to))
+            })
+            .collect();
+        if moves.is_empty() {
+            self.set_status("Those files are already in that folder.".into(), false);
+            return;
+        }
+        if let Err(problem) = self.check_relocate(&moves) {
+            self.set_status(problem, true);
+            return;
+        }
+        self.settings.recent_moves.retain(|f| *f != folder);
+        self.settings.recent_moves.insert(0, folder.clone());
+        self.settings.recent_moves.truncate(8);
+
+        // Where the selection was, to select the next file if they leave.
+        let pos = self.selected.iter().filter_map(|&i| self.view_pos(i)).min();
+        let n = moves.len();
+        let name = folder.file_name().map_or_else(
+            || folder.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        );
+        let label = format!("Move {n} file{} to {name}", plural(n));
+        if self.relocate(&moves, Some(label)) {
+            self.set_status(format!("Moved {n} file{} to {name}.", plural(n)), false);
+        }
+        if self.selected.is_empty() && !self.view.is_empty() {
+            let pos = pos.unwrap_or(0).min(self.view.len() - 1);
+            self.select_only(self.view[pos]);
+        }
+    }
+
+    /// Rename, move and show in folder, for the File menu and the file
+    /// list's right-click menu.
+    fn file_menu_items(&mut self, ui: &mut egui::Ui) {
+        let n = self.selected.len();
+        let rename = if n > 1 {
+            format!("Rename {n} files…")
+        } else {
+            "Rename…".to_string()
+        };
+        if ui
+            .add_enabled(n > 0, egui::Button::new(rename).shortcut_text("Shift+F2"))
+            .clicked()
+        {
+            self.start_rename();
+        }
+        ui.add_enabled_ui(n > 0, |ui| {
+            ui.menu_button("Move to", |ui| {
+                for folder in self.settings.recent_moves.clone() {
+                    let name = folder.file_name().map_or_else(
+                        || folder.display().to_string(),
+                        |n| n.to_string_lossy().into_owned(),
+                    );
+                    if ui
+                        .button(name)
+                        .on_hover_text(folder.display().to_string())
+                        .clicked()
+                    {
+                        self.move_selected(folder);
+                    }
+                }
+                if !self.settings.recent_moves.is_empty() {
+                    ui.separator();
+                }
+                if ui.button("Choose folder…").clicked() {
+                    self.pick_move_folder();
+                }
+            });
+        });
+        let shown = self.copy_source().map(|i| self.files[i].path.clone());
+        if ui
+            .add_enabled(shown.is_some(), egui::Button::new(platform::SHOW_IN_FOLDER))
+            .clicked()
+        {
+            if let Some(path) = shown {
+                if let Err(err) = platform::show_in_folder(&path) {
+                    self.set_status(format!("Couldn't open the folder: {err}"), true);
+                }
+            }
+        }
     }
 
     /// Replaces the list of files, keeping the selection and everything known
@@ -640,6 +1036,33 @@ impl HeaderCrabApp {
     }
 
     fn undo(&mut self, redo: bool) {
+        // Renames and moves are undone on disk, if nothing stands in the way.
+        if let Some(step) = self.history.peek(redo).filter(|s| !s.moves.is_empty()) {
+            let label = step.label.clone();
+            let moves: Vec<(PathBuf, PathBuf)> = if redo {
+                step.moves.clone()
+            } else {
+                step.moves
+                    .iter()
+                    .rev()
+                    .map(|(from, to)| (to.clone(), from.clone()))
+                    .collect()
+            };
+            if let Err(problem) = self.check_relocate(&moves) {
+                self.set_status(problem, true);
+                return;
+            }
+            if redo {
+                self.history.redo();
+            } else {
+                self.history.undo();
+            }
+            if self.relocate(&moves, None) {
+                let done = if redo { "Redone" } else { "Undone" };
+                self.set_status(format!("{done}: {label}"), false);
+            }
+            return;
+        }
         let step = if redo {
             self.history.redo()
         } else {
@@ -1195,7 +1618,7 @@ impl HeaderCrabApp {
             }
         }
 
-        if self.pending.is_some() {
+        if self.pending.is_some() || self.rename.is_some() {
             return;
         }
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::S)) {
@@ -1242,6 +1665,9 @@ impl HeaderCrabApp {
         }
         if ctx.input_mut(|i| i.consume_key(Modifiers::ALT, Key::ArrowUp)) {
             self.move_focus(-1, false);
+        }
+        if !typing && ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::F2)) {
+            self.start_rename();
         }
         if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F2)) {
             ctx.memory_mut(|m| m.request_focus(title_id()));
@@ -1412,6 +1838,7 @@ impl HeaderCrabApp {
             if filter.changed() {
                 self.rebuild_view();
             }
+            ui.menu_button("File", |ui| self.file_menu_items(ui));
             ui.menu_button("Edit", |ui| self.edit_menu_items(ui));
             ui.menu_button("Tools", |ui| {
                 if ui.button("Manage tags…").clicked() {
@@ -1666,7 +2093,11 @@ impl HeaderCrabApp {
             if response.secondary_clicked() && !self.selected.contains(&index) {
                 self.select_only(index);
             }
-            response.context_menu(|ui| self.edit_menu_items(ui));
+            response.context_menu(|ui| {
+                self.file_menu_items(ui);
+                ui.separator();
+                self.edit_menu_items(ui);
+            });
         }
     }
 
@@ -2102,6 +2533,7 @@ impl eframe::App for HeaderCrabApp {
             }
         }
         self.unsaved_dialog(&ctx);
+        self.rename_dialog(&ctx);
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
@@ -2119,6 +2551,13 @@ impl eframe::App for HeaderCrabApp {
         storage.set_string("keep_tags_sorted", flag(self.tag_sets.keep_sorted));
         storage.set_string("sort_by", self.sort.by.key().to_string());
         storage.set_string("sort_descending", flag(self.sort.descending));
+        let recent: Vec<String> = self
+            .settings
+            .recent_moves
+            .iter()
+            .map(|f| f.to_string_lossy().into_owned())
+            .collect();
+        storage.set_string("recent_moves", recent.join("\n"));
         if let Some(folder) = &self.settings.last_folder {
             storage.set_string("last_folder", folder.to_string_lossy().into_owned());
         }
@@ -2240,6 +2679,15 @@ fn metadata_as_text(m: &Metadata) -> String {
     add("Authors", m.authors.join("; "));
     add("Comments", m.comment.clone().unwrap_or_default());
     lines.join("\n")
+}
+
+/// " (and 2 more)" after the first of several problems.
+fn and_more(count: usize) -> String {
+    if count > 1 {
+        format!(" (and {} more)", count - 1)
+    } else {
+        String::new()
+    }
 }
 
 fn plural(n: usize) -> &'static str {

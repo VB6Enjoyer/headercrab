@@ -38,6 +38,7 @@ On Linux, video previews use `ffmpegthumbnailer` or `ffmpeg` if one is installed
 Run `headercrab-gui`, then open a folder (**Open folder…**, Ctrl+O, or drag a folder or files onto the window). You can also pass a folder or file when starting it: `headercrab-gui D:\Pictures\Fanart`.
 
 - **File list** (left): click to select, Ctrl+click to add or remove, Shift+click for a range. Arrow keys, Page Up/Down and Home/End move through the list; Ctrl+A selects everything. Type in the filter box to search by name, tag, author, title or subject, or with the terms under [Searching](#searching). Tick **Include subfolders** to list files in subfolders too. **Sort by** above the list orders it by name, date modified, size, type, rating, title, subject, authors or number of tags, and the button beside it reverses the order; the value it sorts by shows faintly beside each name. Names sort the way Explorer sorts them, so `konata_2` comes before `konata_10`. The order updates when you choose it and when the folder finishes loading, not while you edit, so files don't jump away as you tag them. **Refresh** (F5) looks at the folder again after files were added, deleted or changed elsewhere, such as in Explorer: it keeps your unsaved edits, and for a file changed on disk keeps the fields you edited and takes the rest from the file.
+- **Renaming and moving files** (**File** menu, or right-click in the list): **Rename…** (Shift+F2) renames one file, or several at once by a pattern: `#` is a number (`##` pads it to two digits, counting from **Start at**) and `*` is the file's current name, so `konata_##` gives `konata_01`, `konata_02`… in the list's order. **Move to** moves the selected files to a folder, with the last folders used one click away. Neither ever replaces an existing file, unsaved edits go with the file, and both can be undone with Ctrl+Z. **Show in Explorer** opens the file's folder with it selected.
 - **Preview** (centre): fits the pane; scroll to zoom, drag to pan, double-click to switch between fit and 100%. Videos show a still frame; **Open in player** plays them in your default player.
 - **Editor** (right): edit Title, Rating, Tags, Authors, Subject and Comments. Comments can hold several lines and any language, including Japanese. Type a tag or author and press Enter or a comma to add it; drag tags to reorder them; click × to remove one.
 
@@ -125,6 +126,7 @@ Tag sets are your own lists of tags, arranged in groups, shown in a panel under 
 | Alt+↑ / Alt+↓ | Previous / next file, also while typing (the cursor stays in the same field) |
 | 0–5 | Set the rating (0 clears it); Alt+0–5 also works while typing |
 | F2 | Jump to Title |
+| Shift+F2 | Rename the selected files |
 | Ctrl+T | Jump to the tag box |
 | Esc | Leave the text box |
 

@@ -69,6 +69,18 @@ pub fn pattern_names(pattern: &str, stems: &[String], start: u64) -> Result<Vec<
         .collect()
 }
 
+/// A starting pattern for renaming `count` files: the first one's name with
+/// its number (if it ends in one) turned into #s, such as `konata_##`.
+pub fn suggest_pattern(stem: &str, count: usize) -> String {
+    let width = count.to_string().len().max(2);
+    let base = stem.trim_end_matches(|c: char| c.is_ascii_digit());
+    if base.len() < stem.len() && !base.is_empty() {
+        format!("{base}{}", "#".repeat(width))
+    } else {
+        format!("{stem}_{}", "#".repeat(width))
+    }
+}
+
 /// The file's current name without its extension.
 pub fn stem(path: &Path) -> String {
     path.file_stem()
@@ -226,6 +238,8 @@ mod tests {
         assert!(pattern_names("same", &stems(&["x", "y"]), 1).is_err());
         assert_eq!(pattern_names("one", &stems(&["x"]), 1).unwrap(), ["one"]);
         assert!(pattern_names("a:b_#", &stems(&["x"]), 1).is_err());
+        assert_eq!(suggest_pattern("konata_03", 12), "konata_##");
+        assert_eq!(suggest_pattern("photo", 150), "photo_###");
     }
 
     #[test]
