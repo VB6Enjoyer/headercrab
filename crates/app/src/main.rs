@@ -12,6 +12,7 @@ mod platform;
 mod preview;
 mod scan;
 mod suggest;
+mod tag_sets;
 mod tags;
 mod widgets;
 mod worker;

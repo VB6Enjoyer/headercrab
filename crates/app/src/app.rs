@@ -10,7 +10,8 @@ use eframe::egui::{
     TextureHandle, TextureOptions, Vec2, ViewportCommand,
 };
 use headercrab_core::{
-    Field, ListField, MediaKind, Metadata, MetadataPatch, Query, Shared, Summary, WriteOptions,
+    Field, ListField, ListSummary, MediaKind, Metadata, MetadataPatch, Query, Shared, Summary,
+    WriteOptions,
 };
 
 use crate::history::{Change, History};
@@ -21,6 +22,7 @@ use crate::platform;
 use crate::preview::PreviewView;
 use crate::scan::{self, FileEntry};
 use crate::suggest::Vocabulary;
+use crate::tag_sets::{self, TagSets};
 use crate::tags::{Rename, TagManager};
 use crate::widgets::{self, ListEdit};
 use crate::worker::{MetadataWorker, Response};
@@ -150,6 +152,7 @@ pub struct HeaderCrabApp {
     /// The folder's tags or authors changed; recount them for suggestions.
     vocab_dirty: bool,
     tag_manager: TagManager,
+    tag_sets: TagSets,
     library: Library,
 
     status: Option<Status>,
@@ -171,6 +174,10 @@ impl HeaderCrabApp {
             recursive: flag("recursive", false),
             last_folder: get("last_folder").map(PathBuf::from),
         };
+        let mut tag_sets =
+            TagSets::from_storage(get("tag_sets").as_deref(), get("tag_set_active").as_deref());
+        tag_sets.shown = flag("tag_sets_shown", true);
+        tag_sets.keep_sorted = flag("keep_tags_sorted", false);
 
         let mut app = HeaderCrabApp {
             meta: MetadataWorker::start(cc.egui_ctx.clone()),
@@ -205,6 +212,7 @@ impl HeaderCrabApp {
             subject_vocab: Vocabulary::from_storage(&get("subject_history").unwrap_or_default()),
             vocab_dirty: false,
             tag_manager: TagManager::default(),
+            tag_sets,
             library: Library::start(
                 cc.egui_ctx.clone(),
                 eframe::storage_dir("HeaderCrab").map(|dir| dir.join("library.sqlite")),
@@ -262,6 +270,7 @@ impl HeaderCrabApp {
         if let Source::Folder(folder) = &source {
             let present = files.iter().map(|f| f.path.clone()).collect();
             self.library.prune(folder, self.settings.recursive, present);
+            self.tag_sets.choose_for_folder(folder);
         }
         self.meta.new_generation();
         self.source = source;
@@ -417,6 +426,12 @@ impl HeaderCrabApp {
 
     fn apply_as(&mut self, patch: &MetadataPatch, label: String) {
         let paths = self.selected_paths();
+        // With "Keep sorted" on, added tags go to their place in the tag set.
+        let sort_order = self
+            .tag_sets
+            .active()
+            .filter(|_| self.tag_sets.keep_sorted && !patch.add_tags.is_empty())
+            .map(|set| set.order());
         let mut changes = Vec::new();
         for path in &paths {
             let Some(before) = self.current(path).cloned() else {
@@ -426,6 +441,9 @@ impl HeaderCrabApp {
             if let Err(err) = after.apply(patch) {
                 self.set_status(err.to_string(), true);
                 break;
+            }
+            if let Some((order, others_at)) = &sort_order {
+                after.sort_items(ListField::Tags, order, *others_at);
             }
             if after != before {
                 self.set_current(path, after.clone());
@@ -630,6 +648,127 @@ impl HeaderCrabApp {
         self.set_status(
             format!(
                 "{label}: changed {count} file{}. Save to write them.",
+                plural(count)
+            ),
+            false,
+        );
+    }
+
+    /// The tags of the selected files, once all of them have been read.
+    fn selected_tags(&self) -> Option<ListSummary> {
+        let paths = self.selected_paths();
+        let metas: Vec<&Metadata> = paths.iter().filter_map(|p| self.current(p)).collect();
+        if metas.len() < paths.len() {
+            return None;
+        }
+        Summary::of(&metas).map(|s| s.tags)
+    }
+
+    fn tag_set_action(&mut self, action: tag_sets::Action, selection: Option<&ListSummary>) {
+        match action {
+            tag_sets::Action::Toggle(tag) => {
+                let on_all = selection.is_some_and(|s| {
+                    s.common
+                        .iter()
+                        .any(|t| t.to_lowercase() == tag.to_lowercase())
+                });
+                let patch = if on_all {
+                    MetadataPatch {
+                        remove_tags: vec![tag],
+                        ..Default::default()
+                    }
+                } else {
+                    MetadataPatch {
+                        add_tags: vec![tag],
+                        ..Default::default()
+                    }
+                };
+                self.apply(&patch);
+            }
+            tag_sets::Action::Sort => self.sort_selected_tags(),
+            tag_sets::Action::StartFromFolder => {
+                let Source::Folder(folder) = &self.source else {
+                    return;
+                };
+                let name = folder
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "Tags".into());
+                // Every tag in the folder, most used first, in its most used spelling.
+                let mut counts: HashMap<String, HashMap<String, usize>> = HashMap::new();
+                for file in &self.files {
+                    for tag in self.current(&file.path).map_or(&[][..], |m| &m.tags) {
+                        *counts
+                            .entry(tag.to_lowercase())
+                            .or_default()
+                            .entry(tag.clone())
+                            .or_default() += 1;
+                    }
+                }
+                let mut tags: Vec<(String, usize)> = counts
+                    .into_values()
+                    .map(|spellings| {
+                        let total = spellings.values().sum();
+                        let shown = spellings
+                            .into_iter()
+                            .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0)))
+                            .map(|(s, _)| s)
+                            .unwrap_or_default();
+                        (shown, total)
+                    })
+                    .collect();
+                tags.sort_by(|a, b| {
+                    b.1.cmp(&a.1)
+                        .then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase()))
+                });
+                let count = tags.len();
+                self.tag_sets
+                    .add_set(&name, tags.into_iter().map(|(t, _)| t).collect());
+                self.set_status(
+                    format!(
+                        "New tag set \"{name}\" with {count} tag{}. Right-click a group to rename it or add more.",
+                        plural(count)
+                    ),
+                    false,
+                );
+            }
+        }
+    }
+
+    /// Puts the selected files' tags in the tag set's order, as one undo step.
+    fn sort_selected_tags(&mut self) {
+        let Some((order, others_at)) = self.tag_sets.active().map(|s| s.order()) else {
+            return;
+        };
+        let mut changes = Vec::new();
+        for path in self.selected_paths() {
+            let Some(before) = self.current(&path).cloned() else {
+                continue;
+            };
+            let mut after = before.clone();
+            if after.sort_items(ListField::Tags, &order, others_at) {
+                self.set_current(&path, after.clone());
+                changes.push(Change {
+                    path,
+                    before,
+                    after,
+                });
+            }
+        }
+        let count = changes.len();
+        if count == 0 {
+            self.set_status("The tags are already in order.".into(), false);
+            return;
+        }
+        self.history.record(
+            format!("Sort tags of {count} file{}", plural(count)),
+            changes,
+            None,
+        );
+        self.metadata_changed();
+        self.set_status(
+            format!(
+                "Sorted the tags of {count} file{}. Save to write them.",
                 plural(count)
             ),
             false,
@@ -895,6 +1034,9 @@ impl HeaderCrabApp {
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::F)) {
             self.library.show_window();
         }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::T)) {
+            self.tag_sets.shown = !self.tag_sets.shown;
+        }
 
         let focused = ctx.memory(|m| m.focused());
         let typing = focused.is_some();
@@ -1102,6 +1244,8 @@ impl HeaderCrabApp {
                     self.library.show_window();
                 }
             });
+            ui.toggle_value(&mut self.tag_sets.shown, "Tag sets")
+                .on_hover_text("Show or hide the tag sets panel (Ctrl+Shift+T)");
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.menu_button("Settings", |ui| {
@@ -1674,6 +1818,25 @@ impl eframe::App for HeaderCrabApp {
             .default_size(340.0)
             .min_size(260.0)
             .show(ui, |ui| self.editor(ui));
+        if self.tag_sets.shown {
+            let selection = self.selected_tags();
+            let folder = match &self.source {
+                Source::Folder(folder) => Some(folder.clone()),
+                _ => None,
+            };
+            let action = egui::Panel::bottom("tag_sets")
+                .resizable(true)
+                .default_size(190.0)
+                .min_size(80.0)
+                .show(ui, |ui| {
+                    self.tag_sets
+                        .show(ui, selection.as_ref(), folder.as_deref(), &self.tag_vocab)
+                })
+                .inner;
+            if let Some(action) = action {
+                self.tag_set_action(action, selection.as_ref());
+            }
+        }
         egui::CentralPanel::default().show(ui, |ui| self.preview(ui));
 
         if let Some(paths) = self.library.show(&ctx) {
@@ -1708,6 +1871,11 @@ impl eframe::App for HeaderCrabApp {
         storage.set_string("tag_history", self.tag_vocab.to_storage());
         storage.set_string("author_history", self.author_vocab.to_storage());
         storage.set_string("subject_history", self.subject_vocab.to_storage());
+        let (sets, active) = self.tag_sets.to_storage();
+        storage.set_string("tag_sets", sets);
+        storage.set_string("tag_set_active", active);
+        storage.set_string("tag_sets_shown", flag(self.tag_sets.shown));
+        storage.set_string("keep_tags_sorted", flag(self.tag_sets.keep_sorted));
         if let Some(folder) = &self.settings.last_folder {
             storage.set_string("last_folder", folder.to_string_lossy().into_owned());
         }

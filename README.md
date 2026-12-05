@@ -84,12 +84,38 @@ HeaderCrab keeps a list of the files it has read in a small database, updated wh
 
 Changes count as normal edits: they show as unsaved until you press **Save**, and Ctrl+Z undoes the whole rename at once.
 
+### Tag sets
+
+Tag sets are your own lists of tags, arranged in groups, shown in a panel under the preview (**Tag sets** in the toolbar, or Ctrl+Shift+T). Make one set for each kind of picture: one for drawings with groups such as *Series*, *Characters*, *Hair* and *Clothes*, another for nature photos with *Landscape* and *Weather*. Each set is a tab.
+
+- **Click a tag** to add it to every selected file; click it again to take it off. A filled tag is on every selected file, an outlined one only on some.
+- **Build a set** with the **+** at the end of a group, by dragging tags to reorder them or into another group, and by right-clicking a group to rename, move or delete it. **Options → New set from this folder's tags** starts a set with every tag the open folder uses.
+- **Other tags** shows the selected files' tags that aren't in the set. Drag one onto a group to add it to the set.
+- **Tie a set to folders** with **Options → Use for "<folder>"**: opening that folder, or one inside it, switches to that set.
+- **Edit as text** (in **Options**) shows every set as plain text, to rearrange a lot at once, or to copy as a backup:
+
+  ```text
+  [Drawings]
+  folder: D:\Pictures\Fanart
+  == (other tags)
+  == Hair
+  White hair
+  Blue hair
+  == Accessories
+  Blindfold
+  == Clothes
+  Black dress
+  ```
+
+**Sort tags** puts the selected files' tags in the set's order: group by group, top to bottom. Tags that aren't in the set (a character's name, say) keep their order and go where the **Other tags** row is. It starts at the top, so "Black dress; 2B; Blindfold; White hair" becomes "2B; White hair; Blindfold; Black dress". Right-click the row to move it down. Tick **Keep sorted** to sort a file's tags every time you add one. Sorting is an edit like any other: save to write it, Ctrl+Z to undo it.
+
 ### Keyboard shortcuts
 
 | Keys | Action |
 |---|---|
 | Ctrl+O | Open a folder |
 | Ctrl+Shift+F | Search all folders |
+| Ctrl+Shift+T | Show or hide the tag sets panel |
 | Ctrl+S | Save every changed file |
 | Ctrl+Z / Ctrl+Y | Undo / redo |
 | Ctrl+C, Ctrl+V, Ctrl+Shift+V | Copy metadata, paste it, add the copied tags |
