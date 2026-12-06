@@ -8,6 +8,7 @@ mod app;
 mod explorer_menu;
 mod file_ops;
 mod history;
+mod icon;
 mod images;
 mod library;
 mod names;
@@ -30,12 +31,21 @@ fn main() -> eframe::Result {
     // opened straight away.
     let initial = std::env::args_os().nth(1).map(PathBuf::from);
 
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title("HeaderCrab")
+        .with_inner_size([1280.0, 800.0])
+        .with_min_inner_size([800.0, 500.0])
+        .with_drag_and_drop(true);
+    // The crab in the title bar and the taskbar.
+    if let Some(rgba) = icon::rgba(64) {
+        viewport = viewport.with_icon(egui::IconData {
+            rgba,
+            width: 64,
+            height: 64,
+        });
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("HeaderCrab")
-            .with_inner_size([1280.0, 800.0])
-            .with_min_inner_size([800.0, 500.0])
-            .with_drag_and_drop(true),
+        viewport,
         ..Default::default()
     };
     eframe::run_native(

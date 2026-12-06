@@ -17,10 +17,6 @@ const ENTRIES: &[(&str, &str, bool)] = &[
     (r"SystemFileAssociations\.m4v\shell\HeaderCrab", "%1", true),
 ];
 
-/// The menu entry's icon (the installer uses the same file).
-#[cfg(windows)]
-const ICON: &[u8] = include_bytes!("../../../packaging/windows/headercrab.ico");
-
 /// Where the icon is kept for the entry added from Settings: the app's data
 /// folder, since a portable copy may sit anywhere.
 #[cfg(windows)]
@@ -78,7 +74,7 @@ pub fn set_for_you(on: bool) -> Result<(), String> {
             icon_path().filter(|path| {
                 path.parent()
                     .is_some_and(|dir| std::fs::create_dir_all(dir).is_ok())
-                    && std::fs::write(path, ICON).is_ok()
+                    && std::fs::write(path, crate::icon::ICO).is_ok()
             })
         } else {
             if let Some(path) = icon_path() {
