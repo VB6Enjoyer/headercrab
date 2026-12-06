@@ -1,8 +1,9 @@
 //! HeaderCrab: browse a folder of images and videos, preview them, and edit
 //! their metadata the way the old Explorer details pane let you.
 
-// No console window behind the app in release builds.
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// No console window behind the app, in debug builds too: crashes go to
+// crash.log (see crash.rs) rather than a console.
+#![windows_subsystem = "windows"]
 
 mod app;
 mod crash;
