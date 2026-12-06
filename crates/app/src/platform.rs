@@ -85,6 +85,42 @@ pub fn open_in_default_app(path: &Path) -> std::io::Result<()> {
     command.arg(path).spawn().map(|_| ())
 }
 
+/// What "show the file in its folder" is called here.
+#[cfg(windows)]
+pub const SHOW_IN_FOLDER: &str = "Show in Explorer";
+#[cfg(not(windows))]
+pub const SHOW_IN_FOLDER: &str = "Show in folder";
+
+/// Opens the file's folder in the file manager, with the file selected
+/// where the system allows it.
+pub fn show_in_folder(path: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer")
+            .arg("/select,")
+            .arg(path)
+            .spawn()
+            .map(|_| ())
+    }
+    #[cfg(not(windows))]
+    {
+        let folder = path.parent().unwrap_or(path);
+        std::process::Command::new("xdg-open")
+            .arg(folder)
+            .spawn()
+            .map(|_| ())
+    }
+}
+
+/// Opens a web page in the default browser.
+pub fn open_url(url: &str) -> std::io::Result<()> {
+    #[cfg(windows)]
+    let mut command = std::process::Command::new("explorer");
+    #[cfg(not(windows))]
+    let mut command = std::process::Command::new("xdg-open");
+    command.arg(url).spawn().map(|_| ())
+}
+
 /// Fonts that cover Japanese (and other CJK) text, tried in order. egui's
 /// built-in fonts don't, so without one of these such text shows as boxes.
 pub fn cjk_font_candidates() -> Vec<PathBuf> {

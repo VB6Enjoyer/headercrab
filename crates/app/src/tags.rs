@@ -2,10 +2,12 @@
 //! files use it, to rename, merge or remove names across all of them, and
 //! a list of names that look like the same one spelled differently.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use eframe::egui::{self, RichText};
 use headercrab_core::{ListField, Metadata};
+
+use crate::names;
 
 /// A change to make in every file of the folder.
 pub struct Rename {
@@ -32,6 +34,8 @@ pub struct TagManager {
     /// Lowercase names ticked in the list.
     ticked: BTreeSet<String>,
     new_name: String,
+    /// Duplicate groups worked out for these names, kept until they change.
+    duplicates: Option<(Vec<String>, Vec<Vec<usize>>)>,
 }
 
 impl Default for TagManager {
@@ -42,6 +46,7 @@ impl Default for TagManager {
             filter: String::new(),
             ticked: BTreeSet::new(),
             new_name: String::new(),
+            duplicates: None,
         }
     }
 }
@@ -83,27 +88,53 @@ fn count(metas: &[&Metadata], field: ListField) -> Vec<Name> {
     names
 }
 
-/// What two spellings of one name have in common: "White hair",
-/// "white_hair" and "white-hair " all become "white hair".
-fn loose_key(name: &str) -> String {
-    name.to_lowercase()
-        .replace(['_', '-', '.'], " ")
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
 /// Groups of names that are probably the same one (indices into `names`,
-/// most used first). Names that only differ in case are one `Name` with
-/// variants, so they show up here too.
-fn duplicates(names: &[Name]) -> Vec<Vec<usize>> {
-    let mut groups: HashMap<String, Vec<usize>> = HashMap::new();
-    for (i, name) in names.iter().enumerate() {
-        groups.entry(loose_key(&name.shown)).or_default().push(i);
+/// most used first): spelled the same apart from case, spaces and
+/// punctuation ("NieR:Automata", "Nier Automata"), or a typo apart. Names
+/// that only differ in case are one `Name` with variants, so they show up
+/// here too.
+fn duplicates(list: &[Name]) -> Vec<Vec<usize>> {
+    let mut by_key: HashMap<String, Vec<usize>> = HashMap::new();
+    for (i, name) in list.iter().enumerate() {
+        by_key
+            .entry(names::loose_key(&name.shown))
+            .or_default()
+            .push(i);
+    }
+    let mut keys: Vec<(String, Vec<usize>)> = by_key.into_iter().collect();
+    keys.sort_by_key(|(_, group)| group[0]);
+    let lengths: Vec<usize> = keys.iter().map(|(k, _)| k.chars().count()).collect();
+
+    // Keys a typo apart join one group.
+    let mut parent: Vec<usize> = (0..keys.len()).collect();
+    fn root(parent: &mut [usize], mut i: usize) -> usize {
+        while parent[i] != i {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        i
+    }
+    for i in 0..keys.len() {
+        for j in i + 1..keys.len() {
+            let close = lengths[i].min(lengths[j]) >= 5 && lengths[i].abs_diff(lengths[j]) <= 2;
+            if close && names::similar(&keys[i].0, &keys[j].0) {
+                let (a, b) = (root(&mut parent, i), root(&mut parent, j));
+                parent[a.max(b)] = a.min(b);
+            }
+        }
+    }
+    let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for (i, (_, members)) in keys.iter().enumerate() {
+        let r = root(&mut parent, i);
+        groups.entry(r).or_default().extend(members);
     }
     let mut out: Vec<Vec<usize>> = groups
         .into_values()
-        .filter(|g| g.len() > 1 || !names[g[0]].variants.is_empty())
+        .map(|mut g| {
+            g.sort_unstable();
+            g
+        })
+        .filter(|g| g.len() > 1 || !list[g[0]].variants.is_empty())
         .collect();
     out.sort_by_key(|g| g[0]);
     out
@@ -188,7 +219,15 @@ impl TagManager {
         let names = count(metas, self.field);
         ui.separator();
 
-        let groups = duplicates(&names);
+        let shown: Vec<String> = names.iter().map(|n| n.shown.clone()).collect();
+        let groups = match &self.duplicates {
+            Some((cached, groups)) if *cached == shown => groups.clone(),
+            _ => {
+                let groups = duplicates(&names);
+                self.duplicates = Some((shown, groups.clone()));
+                groups
+            }
+        };
         if !groups.is_empty() {
             ui.label(RichText::new("Possible duplicates").strong());
             egui::ScrollArea::vertical()
@@ -379,6 +418,32 @@ mod tests {
         let mut all = spellings(&names, &groups[0]);
         all.sort();
         assert_eq!(all, ["White hair", "white hair", "white_hair"]);
+    }
+
+    #[test]
+    fn punctuation_and_typos_make_duplicates() {
+        let files = [
+            tagged(&["NieR:Automata", "Konata Izumi"]),
+            tagged(&["NieR:Automata", "Nier Automata"]),
+            tagged(&["Konata Izmui", "Season 1", "Season 2"]),
+        ];
+        let metas: Vec<&Metadata> = files.iter().collect();
+        let names = count(&metas, ListField::Tags);
+        let groups: Vec<Vec<String>> = duplicates(&names)
+            .iter()
+            .map(|g| {
+                let mut all = spellings(&names, g);
+                all.sort();
+                all
+            })
+            .collect();
+        assert_eq!(
+            groups,
+            [
+                vec!["NieR:Automata", "Nier Automata"],
+                vec!["Konata Izmui", "Konata Izumi"],
+            ]
+        );
     }
 
     #[test]

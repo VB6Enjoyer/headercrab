@@ -14,8 +14,8 @@ Download the latest version from the [Releases](https://github.com/VB6Enjoyer/he
 
 | Download | What it is |
 |---|---|
-| `HeaderCrab-<version>-x64.msi` | Windows installer. Installs to Program Files, adds HeaderCrab to the Start menu and puts the `headercrab` command on PATH. Uninstall from Settings → Apps. |
-| `headercrab-<version>-windows-x64.zip` | Windows, nothing to install: unzip anywhere and run `headercrab-gui.exe`. |
+| `HeaderCrab-<version>-x64.msi` | Windows installer. Installs to Program Files, adds HeaderCrab to the Start menu and **Open with HeaderCrab** to Explorer's right-click menu, and puts the `headercrab` command on PATH. Uninstall from Settings → Apps. |
+| `headercrab-<version>-windows-x64.zip` | Windows, nothing to install: unzip anywhere and run `headercrab-gui.exe`. To get **Open with HeaderCrab** in Explorer's right-click menu, tick it under **Settings** in the app (just for your account, no admin rights needed); untick it before deleting the folder. |
 | `HeaderCrab-<version>-x86_64.AppImage` | Linux desktop app in one file: make it executable (`chmod +x`) and run it. |
 | `headercrab-<version>-linux-x86_64.tar.gz` | Linux desktop app and command-line tool, plus a `.desktop` file and icon to add it to your menu. |
 
@@ -35,19 +35,28 @@ On Linux, video previews use `ffmpegthumbnailer` or `ffmpeg` if one is installed
 
 ## Desktop app
 
-Run `headercrab-gui`, then open a folder (**Open folder…**, Ctrl+O, or drag a folder or files onto the window). You can also pass a folder or file when starting it: `headercrab-gui D:\Pictures\Fanart`.
+Run `headercrab-gui`, then open a folder (**Open folder…**, Ctrl+O, or drag a folder or files onto the window; the window says what dropping will open). Dropping several folders, or folders and files, opens all their files together in one list, each labelled with its folder. You can also pass a folder or file when starting it: `headercrab-gui D:\Pictures\Fanart`. A single picture or video opens its folder with that file selected.
+
+On Windows, **Open with HeaderCrab** in Explorer's right-click menu opens a folder (right-click it, or the empty space inside it) or a JPG or MP4 in its folder. On Windows 11 it's under **Show more options**. The installer adds it; with the portable zip, tick it under **Settings**.
 
 - **File list** (left): click to select, Ctrl+click to add or remove, Shift+click for a range. Arrow keys, Page Up/Down and Home/End move through the list; Ctrl+A selects everything. Type in the filter box to search by name, tag, author, title or subject, or with the terms under [Searching](#searching). Tick **Include subfolders** to list files in subfolders too. **Sort by** above the list orders it by name, date modified, size, type, rating, title, subject, authors or number of tags, and the button beside it reverses the order; the value it sorts by shows faintly beside each name. Names sort the way Explorer sorts them, so `konata_2` comes before `konata_10`. The order updates when you choose it and when the folder finishes loading, not while you edit, so files don't jump away as you tag them. **Refresh** (F5) looks at the folder again after files were added, deleted or changed elsewhere, such as in Explorer: it keeps your unsaved edits, and for a file changed on disk keeps the fields you edited and takes the rest from the file.
+- **Renaming and moving files** (**File** menu, or right-click in the list): **Rename…** (Shift+F2) renames one file, or several at once by a pattern: `#` is a number (`##` pads it to two digits, counting from **Start at**) and `*` is the file's current name, so `konata_##` gives `konata_01`, `konata_02`… in the list's order. **Move to** moves the selected files to a folder, with the last folders used one click away. Neither ever replaces an existing file, unsaved edits go with the file, and both can be undone with Ctrl+Z. **Show in Explorer** opens the file's folder with it selected.
 - **Preview** (centre): fits the pane; scroll to zoom, drag to pan, double-click to switch between fit and 100%. Videos show a still frame; **Open in player** plays them in your default player.
-- **Editor** (right): edit Title, Rating, Tags, Authors, Subject and Comments. Comments can hold several lines and any language, including Japanese. Type a tag or author and press Enter or a comma to add it; drag tags to reorder them; click × to remove one.
+- **Editor** (right): edit Title, Rating, Tags, Authors, Subject and Comments. Comments can hold several lines and any language, including Japanese. Type a tag or author and press Enter or a comma to add it (anything left typed in the box is added when you save or move to another file); drag tags to reorder them; click × to remove one.
 
 With several files selected, the editor shows what they have in common. Fields that differ say *(multiple values)* and are left alone unless you change them. Tags that only some files have are drawn faded: click **+** to add one to every selected file, or **×** to remove it from all of them.
 
 Changed files get a dot in the list. **Save** (Ctrl+S) writes them all; **Discard changes** throws away the edits for the selected files. If you close the app or open another folder with unsaved changes, it asks first. Under **Settings** you can put the preview on the other side and keep each file's "Date modified" when saving.
 
+The version shows in the bottom-right corner; click it, or **Settings → About HeaderCrab…**, for the build date and author.
+
+**Settings → Check for updates now** asks GitHub whether there's a newer version; tick **Check for updates at startup** to have it do that by itself, at most once a day. When there is one, **Update available** shows in the corner and opens the download page. It never downloads or installs anything itself. The check uses the `curl` program that comes with Windows 10 and 11 and most Linux systems, and GitHub sees your IP address, as when you visit its page; nothing is checked unless you ask or tick the box.
+
+If HeaderCrab ever crashes, what went wrong is written to `crash.log` in its data folder (`%APPDATA%\HeaderCrab\data` on Windows), and the app says so, right away or the next time it starts, with buttons to open the log and to report the problem on GitHub.
+
 ### Suggestions
 
-As you type a tag, author or subject, matching names already used in the folder (or added by you before) pop up below the box. Use ↓/↑ to pick one and Enter or Tab to add it; Enter without picking adds exactly what you typed. With the box empty, a **Suggested** row offers the tags and authors you use most, one click each. HeaderCrab remembers the names you add between sessions, so they're offered in other folders too.
+As you type a tag, author or subject, matching names already used in the folder (or added by you before) pop up below the box. Use ↓/↑ to pick one and Enter or Tab to add it; Enter without picking adds what you typed. If that's a name you already have spelled differently, such as "Nier Automata" for "NieR:Automata", the spelling you have is used, so the same name doesn't end up spelled two ways. Names a typo away from what you typed are offered too. With the box empty, a **Suggested** row offers the tags and authors you use most, one click each. HeaderCrab remembers the names you add between sessions, so they're offered in other folders too.
 
 ### Undo, copy and paste
 
@@ -80,7 +89,7 @@ HeaderCrab keeps a list of the files it has read in a small database, updated wh
 
 ### Managing tags
 
-**Tools → Manage tags…** lists every tag in the open files with how many files use it. Tick one to rename it in every file, tick several to merge them into one name, or remove them everywhere. **Possible duplicates** at the top groups names that are probably the same one spelled differently, such as "White hair", "white hair" and "white_hair", with a button to merge each group into the most used spelling. **Manage authors…** does the same for authors.
+**Tools → Manage tags…** lists every tag in the open files with how many files use it. Tick one to rename it in every file, tick several to merge them into one name, or remove them everywhere. **Possible duplicates** at the top groups names that are probably the same one spelled differently, such as "White hair", "white hair" and "white_hair", or "NieR:Automata" and "Nier Automata" (case, spaces, punctuation and accents don't count), and names a typo apart, such as "Konata Izumi" and "Konata Izmui", with a button to merge each group into the most used spelling. **Manage authors…** does the same for authors.
 
 Changes count as normal edits: they show as unsaved until you press **Save**, and Ctrl+Z undoes the whole rename at once.
 
@@ -118,6 +127,7 @@ Tag sets are your own lists of tags, arranged in groups, shown in a panel under 
 | Ctrl+Shift+F | Search all folders |
 | Ctrl+Shift+T | Show or hide the tag sets panel |
 | Ctrl+S | Save every changed file |
+| Enter | In Title, Subject, or an empty tag or author box: save every changed file |
 | F5 | Refresh the list: pick up files added, deleted or changed elsewhere |
 | Ctrl+Z / Ctrl+Y | Undo / redo |
 | Ctrl+C, Ctrl+V, Ctrl+Shift+V | Copy metadata, paste it, add the copied tags |
@@ -125,6 +135,7 @@ Tag sets are your own lists of tags, arranged in groups, shown in a panel under 
 | Alt+↑ / Alt+↓ | Previous / next file, also while typing (the cursor stays in the same field) |
 | 0–5 | Set the rating (0 clears it); Alt+0–5 also works while typing |
 | F2 | Jump to Title |
+| Shift+F2 | Rename the selected files |
 | Ctrl+T | Jump to the tag box |
 | Esc | Leave the text box |
 
@@ -199,3 +210,7 @@ On Linux, HeaderCrab writes the same data Windows writes, in the same places:
 | Authors | XMP `dc:creator`; EXIF `XPAuthor` and `Artist` | `©ART` |
 
 Everything else in the file (other metadata, the image and video data) is copied unchanged. Fragmented MP4s (common for streamed and some screen-recorded video) can't be edited yet; Windows can't edit them either.
+
+## License
+
+HeaderCrab is free and unencumbered software released into the public domain under [The Unlicense](LICENSE). Feel free to copy the code, change it, share it or sell it, for any purpose, with or without credit.

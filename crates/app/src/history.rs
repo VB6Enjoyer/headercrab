@@ -130,6 +130,15 @@ impl History {
         self.undo.last()
     }
 
+    /// The step that undo (or redo) would take next, without taking it.
+    pub fn peek(&self, redo: bool) -> Option<&Step> {
+        if redo {
+            self.redo.last()
+        } else {
+            self.undo.last()
+        }
+    }
+
     pub fn next_undo(&self) -> Option<&str> {
         self.undo.last().map(|s| s.label.as_str())
     }

@@ -4,8 +4,10 @@
     wix build packaging/windows/headercrab.wxs -arch x64
       -d Version=<x.y.z> -d BinDir=target/release -o HeaderCrab.msi
   Installs both programs to Program Files\HeaderCrab, adds a Start menu
-  shortcut for the desktop app and puts the folder on PATH so `headercrab`
-  works in any terminal. Uninstalling removes all three.
+  shortcut for the desktop app, puts the folder on PATH so `headercrab`
+  works in any terminal, and adds "Open with HeaderCrab" to Explorer's
+  right-click menu for folders and JPG and MP4 files. Uninstalling removes
+  all of it.
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <!-- Never change the UpgradeCode: it's how a new version finds and replaces the old one. -->
@@ -33,6 +35,51 @@
           <Environment Id="PathEntry" Name="PATH" Value="[INSTALLFOLDER]"
                        Part="last" Action="set" System="yes" />
         </Component>
+        <!-- Keep in step with crates/app/src/explorer_menu.rs. -->
+        <Component Id="ExplorerMenu">
+          <File Id="MenuIcon" Source="packaging\windows\headercrab.ico" />
+          <RegistryKey Root="HKLM" Key="Software\Classes\Directory\shell\HeaderCrab">
+            <RegistryValue Type="string" Value="Open with HeaderCrab" KeyPath="yes" />
+            <RegistryValue Name="Icon" Type="string" Value="[#MenuIcon]" />
+            <RegistryValue Name="MultiSelectModel" Type="string" Value="Single" />
+            <RegistryValue Key="command" Type="string" Value="&quot;[#AppExe]&quot; &quot;%1&quot;" />
+          </RegistryKey>
+          <RegistryKey Root="HKLM" Key="Software\Classes\Directory\Background\shell\HeaderCrab">
+            <RegistryValue Type="string" Value="Open with HeaderCrab" />
+            <RegistryValue Name="Icon" Type="string" Value="[#MenuIcon]" />
+            <RegistryValue Key="command" Type="string" Value="&quot;[#AppExe]&quot; &quot;%V&quot;" />
+          </RegistryKey>
+          <RegistryKey Root="HKLM" Key="Software\Classes\SystemFileAssociations\.jpg\shell\HeaderCrab">
+            <RegistryValue Type="string" Value="Open with HeaderCrab" />
+            <RegistryValue Name="Icon" Type="string" Value="[#MenuIcon]" />
+            <RegistryValue Name="MultiSelectModel" Type="string" Value="Single" />
+            <RegistryValue Key="command" Type="string" Value="&quot;[#AppExe]&quot; &quot;%1&quot;" />
+          </RegistryKey>
+          <RegistryKey Root="HKLM" Key="Software\Classes\SystemFileAssociations\.jpeg\shell\HeaderCrab">
+            <RegistryValue Type="string" Value="Open with HeaderCrab" />
+            <RegistryValue Name="Icon" Type="string" Value="[#MenuIcon]" />
+            <RegistryValue Name="MultiSelectModel" Type="string" Value="Single" />
+            <RegistryValue Key="command" Type="string" Value="&quot;[#AppExe]&quot; &quot;%1&quot;" />
+          </RegistryKey>
+          <RegistryKey Root="HKLM" Key="Software\Classes\SystemFileAssociations\.jfif\shell\HeaderCrab">
+            <RegistryValue Type="string" Value="Open with HeaderCrab" />
+            <RegistryValue Name="Icon" Type="string" Value="[#MenuIcon]" />
+            <RegistryValue Name="MultiSelectModel" Type="string" Value="Single" />
+            <RegistryValue Key="command" Type="string" Value="&quot;[#AppExe]&quot; &quot;%1&quot;" />
+          </RegistryKey>
+          <RegistryKey Root="HKLM" Key="Software\Classes\SystemFileAssociations\.mp4\shell\HeaderCrab">
+            <RegistryValue Type="string" Value="Open with HeaderCrab" />
+            <RegistryValue Name="Icon" Type="string" Value="[#MenuIcon]" />
+            <RegistryValue Name="MultiSelectModel" Type="string" Value="Single" />
+            <RegistryValue Key="command" Type="string" Value="&quot;[#AppExe]&quot; &quot;%1&quot;" />
+          </RegistryKey>
+          <RegistryKey Root="HKLM" Key="Software\Classes\SystemFileAssociations\.m4v\shell\HeaderCrab">
+            <RegistryValue Type="string" Value="Open with HeaderCrab" />
+            <RegistryValue Name="Icon" Type="string" Value="[#MenuIcon]" />
+            <RegistryValue Name="MultiSelectModel" Type="string" Value="Single" />
+            <RegistryValue Key="command" Type="string" Value="&quot;[#AppExe]&quot; &quot;%1&quot;" />
+          </RegistryKey>
+        </Component>
         <Component Id="Readme">
           <File Id="ReadmeFile" Source="README.md" KeyPath="yes" />
         </Component>
@@ -42,6 +89,7 @@
     <Feature Id="Main">
       <ComponentRef Id="App" />
       <ComponentRef Id="Cli" />
+      <ComponentRef Id="ExplorerMenu" />
       <ComponentRef Id="Readme" />
     </Feature>
   </Package>
