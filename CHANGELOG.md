@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-06
+
 ### Added
 - Checking for updates in the desktop app (`crates/app/src/updates.rs`): **Settings → Check for updates now**, or automatically at startup at most once a day if **Check for updates at startup** is ticked (off by default). A newer release on GitHub shows as **Update available** in the bottom-right corner, linking to its download page; nothing is downloaded or installed automatically.
 - A crash log for the desktop app (`crates/app/src/crash.rs`): a crash is written to `crash.log` in the app's data folder, and the app says so right away or at the next start, with buttons to open the log and report it on GitHub.
@@ -38,10 +40,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `headercrab` command-line tool (`crates/cli`) with `get`, `set` and `copy` commands for Title, Subject, Rating, Tags, Comments and Authors on JPG and MP4 files. On Windows it writes through the same property handlers as Explorer, so values show in Explorer's columns and search. `--backup` keeps a `<name>.headercrab-bak` copy of the original.
 - Safe saving in the Windows backend (`crates/backend-windows`): changes are written to a temporary copy, checked field by field, then swapped in for the original. If saving fails (file open elsewhere, read-only, a field that doesn't save), the original is left untouched, and the temporary copy is always deleted.
 - `--keep-date` option for `headercrab set` and `copy` keeps each file's "Date modified" unchanged.
-- Commit, PR-title and changelog enforcement (commitlint, Husky, GitHub Actions).
-- PR template organized by Keep a Changelog categories.
 
 ### Fixed
 - Pasting text copied in other programs into the desktop app's text boxes, and copying text out of them (`crates/app/Cargo.toml`): the app used its own clipboard instead of the system one.
 
-[Unreleased]: https://github.com/VB6Enjoyer/claude-project-template/commits/main
+[Unreleased]: https://github.com/VB6Enjoyer/headercrab/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/VB6Enjoyer/headercrab/releases/tag/v0.1.0

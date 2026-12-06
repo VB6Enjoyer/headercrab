@@ -21,6 +21,8 @@ Download the latest version from the [Releases](https://github.com/VB6Enjoyer/he
 
 The Linux builds need a distribution from 2022 or later (glibc 2.35, as in Ubuntu 22.04 or Debian 12).
 
+HeaderCrab isn't code-signed, so the first time you run the installer or `headercrab-gui.exe`, Windows may show **Windows protected your PC**. Click **More info**, then **Run anyway**. Your browser may also ask whether to keep the download.
+
 ## Build
 
 Needs Rust (stable) and, on Windows, the Visual Studio C++ build tools. On Linux, building needs the Wayland client library headers (`libwayland-dev` on Debian and Ubuntu, `wayland-devel` on Fedora).
