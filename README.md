@@ -50,6 +50,10 @@ Changed files get a dot in the list. **Save** (Ctrl+S) writes them all; **Discar
 
 The version shows in the bottom-right corner; click it, or **Settings → About HeaderCrab…**, for the build date and author.
 
+**Settings → Check for updates now** asks GitHub whether there's a newer version; tick **Check for updates at startup** to have it do that by itself, at most once a day. When there is one, **Update available** shows in the corner and opens the download page. It never downloads or installs anything itself. The check uses the `curl` program that comes with Windows 10 and 11 and most Linux systems, and GitHub sees your IP address, as when you visit its page; nothing is checked unless you ask or tick the box.
+
+If HeaderCrab ever crashes, what went wrong is written to `crash.log` in its data folder (`%APPDATA%\HeaderCrab\data` on Windows), and the app says so, right away or the next time it starts, with buttons to open the log and to report the problem on GitHub.
+
 ### Suggestions
 
 As you type a tag, author or subject, matching names already used in the folder (or added by you before) pop up below the box. Use ↓/↑ to pick one and Enter or Tab to add it; Enter without picking adds what you typed. If that's a name you already have spelled differently, such as "Nier Automata" for "NieR:Automata", the spelling you have is used, so the same name doesn't end up spelled two ways. Names a typo away from what you typed are offered too. With the box empty, a **Suggested** row offers the tags and authors you use most, one click each. HeaderCrab remembers the names you add between sessions, so they're offered in other folders too.

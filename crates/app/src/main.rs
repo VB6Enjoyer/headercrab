@@ -5,6 +5,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod crash;
 mod explorer_menu;
 mod file_ops;
 mod history;
@@ -19,6 +20,7 @@ mod sorting;
 mod suggest;
 mod tag_sets;
 mod tags;
+mod updates;
 mod widgets;
 mod worker;
 
@@ -27,6 +29,7 @@ use std::path::PathBuf;
 use eframe::egui;
 
 fn main() -> eframe::Result {
+    crash::install();
     // A folder or file passed on the command line (or via "Open with") is
     // opened straight away.
     let initial = std::env::args_os().nth(1).map(PathBuf::from);

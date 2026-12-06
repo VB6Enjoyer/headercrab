@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Checking for updates in the desktop app (`crates/app/src/updates.rs`): **Settings → Check for updates now**, or automatically at startup at most once a day if **Check for updates at startup** is ticked (off by default). A newer release on GitHub shows as **Update available** in the bottom-right corner, linking to its download page; nothing is downloaded or installed automatically.
+- A crash log for the desktop app (`crates/app/src/crash.rs`): a crash is written to `crash.log` in the app's data folder, and the app says so right away or at the next start, with buttons to open the log and report it on GitHub.
 - The version in the desktop app's bottom-right corner, and an About box (click the version, or **Settings → About HeaderCrab…**) with the version, build date, author and a no-copyright notice. HeaderCrab is in the public domain under The Unlicense (`LICENSE`).
 - The crab icon on the desktop app's window and taskbar button and on `headercrab-gui.exe` itself, which also carries its version for Explorer's Properties (`crates/app/build.rs`, `crates/app/src/icon.rs`). The icon is built in with the Windows SDK's resource compiler when it's installed.
 - **Open with HeaderCrab**, with the crab icon, in Explorer's right-click menu for folders, the empty space inside a folder, and JPG and MP4 files (`packaging/windows/headercrab.wxs`, `packaging/windows/headercrab.ico`, `crates/app/src/explorer_menu.rs`): the installer adds it for everyone and removes it on uninstall, and the portable app can add it for your account from **Settings**. Opening a single picture or video, this way or from the command line, opens its folder with that file selected.

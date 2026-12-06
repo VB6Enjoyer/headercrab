@@ -14,6 +14,7 @@ use headercrab_core::{
     WriteOptions,
 };
 
+use crate::crash;
 use crate::explorer_menu;
 use crate::file_ops;
 use crate::history::{Change, History};
@@ -28,6 +29,7 @@ use crate::sorting::{self, Sort, SortBy};
 use crate::suggest::Vocabulary;
 use crate::tag_sets::{self, TagSets};
 use crate::tags::{Rename, TagManager};
+use crate::updates;
 use crate::widgets::{self, ListEdit};
 use crate::worker::{MetadataWorker, Response};
 
@@ -98,6 +100,10 @@ struct Settings {
     recursive: bool,
     /// Folders files were last moved to, newest first.
     recent_moves: Vec<PathBuf>,
+    /// Ask GitHub for a newer version at startup (at most once a day).
+    check_updates: bool,
+    /// When that was last done, in seconds since 1970.
+    last_update_check: u64,
     last_folder: Option<PathBuf>,
 }
 
@@ -180,6 +186,14 @@ pub struct HeaderCrabApp {
     /// first time Settings opens.
     explorer_menu: Option<explorer_menu::Status>,
     about_open: bool,
+    /// An update check under way, and whether the user asked for it.
+    update_check: Option<(std::sync::mpsc::Receiver<updates::Outcome>, bool)>,
+    /// A newer version on GitHub: (version, its page).
+    newer: Option<(String, String)>,
+    /// Showing the notice about a crash.
+    crash_notice: bool,
+    /// The crash happened in this run (not an earlier one).
+    crash_this_run: bool,
     /// The crab shown in the About box, loaded when first shown.
     about_icon: Option<TextureHandle>,
 
@@ -208,6 +222,10 @@ impl HeaderCrabApp {
                         .collect()
                 })
                 .unwrap_or_default(),
+            check_updates: flag("check_updates", false),
+            last_update_check: get("last_update_check")
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(0),
             last_folder: get("last_folder").map(PathBuf::from),
         };
         let mut tag_sets =
@@ -265,6 +283,10 @@ impl HeaderCrabApp {
             rename: None,
             explorer_menu: None,
             about_open: false,
+            update_check: None,
+            newer: None,
+            crash_notice: crash::logged(),
+            crash_this_run: false,
             about_icon: None,
             status: None,
             pending: None,
@@ -272,6 +294,10 @@ impl HeaderCrabApp {
             allow_close: false,
             title_dirty: true,
         };
+        let since_check = unix_now().saturating_sub(app.settings.last_update_check);
+        if app.settings.check_updates && since_check >= 86_400 {
+            app.check_for_updates(&cc.egui_ctx, false);
+        }
         if let Some(path) = initial {
             let path = std::path::absolute(&path).unwrap_or(path);
             if path.is_dir() {
@@ -1964,6 +1990,28 @@ impl HeaderCrabApp {
                         self.explorer_menu_setting(ui);
                     }
                     ui.separator();
+                    ui.checkbox(
+                        &mut self.settings.check_updates,
+                        "Check for updates at startup",
+                    )
+                    .on_hover_text(
+                        "At most once a day. It asks GitHub for the latest version, so \
+                         GitHub sees your IP address, as when you visit its page.",
+                    );
+                    let checking = self.update_check.is_some();
+                    let label = if checking {
+                        "Checking for updates…"
+                    } else {
+                        "Check for updates now"
+                    };
+                    if ui
+                        .add_enabled(!checking, egui::Button::new(label))
+                        .clicked()
+                    {
+                        let ctx = ui.ctx().clone();
+                        self.check_for_updates(&ctx, true);
+                    }
+                    ui.separator();
                     if ui.button("About HeaderCrab…").clicked() {
                         self.about_open = true;
                     }
@@ -2021,6 +2069,14 @@ impl HeaderCrabApp {
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
                     .on_hover_text("About HeaderCrab")
                     .clicked();
+                if let Some((version, url)) = &self.newer {
+                    let link = ui
+                        .link(RichText::new(format!("Update available: {version}")).small())
+                        .on_hover_text("Opens the download page");
+                    if link.clicked() {
+                        let _ = platform::open_url(url);
+                    }
+                }
                 if let Some(status) = &self.status {
                     if status.error || status.at.elapsed() < STATUS_TIMEOUT {
                         ui.add_space(12.0);
@@ -2575,6 +2631,114 @@ impl HeaderCrabApp {
         }
     }
 
+    /// Asks GitHub for the latest version, in the background. `asked`: the
+    /// user asked, so say what came of it (an automatic check only speaks up
+    /// when there's a new version).
+    fn check_for_updates(&mut self, ctx: &egui::Context, asked: bool) {
+        if self.update_check.is_some() {
+            return;
+        }
+        self.update_check = Some((updates::start(ctx.clone()), asked));
+        self.settings.last_update_check = unix_now();
+        if asked {
+            self.set_status("Checking for updates…".into(), false);
+        }
+    }
+
+    fn receive_update_check(&mut self) {
+        let Some((receiver, asked)) = &self.update_check else {
+            return;
+        };
+        let asked = *asked;
+        let outcome = match receiver.try_recv() {
+            Ok(outcome) => outcome,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                updates::Outcome::Failed("the check stopped".into())
+            }
+        };
+        self.update_check = None;
+        match outcome {
+            updates::Outcome::Newer { version, url } => {
+                if asked {
+                    self.set_status(
+                        format!(
+                            "HeaderCrab {version} is out: see \"Update available\" in the corner."
+                        ),
+                        false,
+                    );
+                }
+                self.newer = Some((version, url));
+            }
+            updates::Outcome::UpToDate if asked => self.set_status(
+                format!("You have the latest version ({}).", updates::VERSION),
+                false,
+            ),
+            updates::Outcome::Failed(err) if asked => {
+                self.set_status(format!("Couldn't check for updates: {err}"), true);
+            }
+            _ => {}
+        }
+    }
+
+    /// Says when HeaderCrab crashed, now or last time, and where the log is.
+    fn crash_dialog(&mut self, ctx: &egui::Context) {
+        if !self.crash_notice && crash::crashed_now() {
+            self.crash_notice = true;
+            self.crash_this_run = true;
+        }
+        if !self.crash_notice {
+            return;
+        }
+        let mut close = false;
+        let modal = egui::Modal::new(Id::unique("crash")).show(ctx, |ui| {
+            ui.set_width(420.0);
+            let (title, text) = if self.crash_this_run {
+                (
+                    "Something went wrong",
+                    "Part of HeaderCrab stopped working. Save what you can, then restart it.",
+                )
+            } else {
+                ("HeaderCrab closed unexpectedly last time", "")
+            };
+            ui.label(RichText::new(title).strong().size(16.0));
+            ui.add_space(4.0);
+            if !text.is_empty() {
+                ui.label(text);
+            }
+            ui.label(
+                "What went wrong is written in a log file. Attaching it to a report on \
+                 GitHub helps get it fixed.",
+            );
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if ui.button("Open the log").clicked() {
+                    if let Some(path) = crash::log_path() {
+                        if let Err(err) = platform::open_in_default_app(&path) {
+                            self.set_status(format!("Couldn't open the log: {err}"), true);
+                        }
+                    }
+                }
+                if ui.button("Report on GitHub").clicked() {
+                    let _ =
+                        platform::open_url("https://github.com/VB6Enjoyer/headercrab/issues/new");
+                }
+                if ui
+                    .button("Close")
+                    .on_hover_text("Closes this and deletes the log")
+                    .clicked()
+                {
+                    close = true;
+                }
+            });
+        });
+        if close || modal.should_close() {
+            crash::forget();
+            self.crash_notice = false;
+            self.crash_this_run = false;
+        }
+    }
+
     /// Version, build date, author and the no-copyright notice.
     fn about_dialog(&mut self, ctx: &egui::Context) {
         if !self.about_open {
@@ -2612,10 +2776,14 @@ impl HeaderCrabApp {
                  MP4 files, where Windows Explorer reads them, so Explorer can sort and \
                  search by them.",
             );
-            ui.hyperlink_to(
-                "github.com/VB6Enjoyer/headercrab",
-                "https://github.com/VB6Enjoyer/headercrab",
-            );
+            let repository = "https://github.com/VB6Enjoyer/headercrab";
+            if ui
+                .link("github.com/VB6Enjoyer/headercrab")
+                .on_hover_text(repository)
+                .clicked()
+            {
+                let _ = platform::open_url(repository);
+            }
             ui.separator();
             ui.label(RichText::new("No copyright").strong());
             ui.label(
@@ -2727,6 +2895,7 @@ impl eframe::App for HeaderCrabApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.process_responses(&ctx);
+        self.receive_update_check();
         self.handle_input(&ctx);
         self.update_previews();
         self.update_vocabulary();
@@ -2798,6 +2967,7 @@ impl eframe::App for HeaderCrabApp {
         self.unsaved_dialog(&ctx);
         self.rename_dialog(&ctx);
         self.about_dialog(&ctx);
+        self.crash_dialog(&ctx);
         self.drop_overlay(&ctx);
     }
 
@@ -2823,6 +2993,11 @@ impl eframe::App for HeaderCrabApp {
             .map(|f| f.to_string_lossy().into_owned())
             .collect();
         storage.set_string("recent_moves", recent.join("\n"));
+        storage.set_string("check_updates", flag(self.settings.check_updates));
+        storage.set_string(
+            "last_update_check",
+            self.settings.last_update_check.to_string(),
+        );
         if let Some(folder) = &self.settings.last_folder {
             storage.set_string("last_folder", folder.to_string_lossy().into_owned());
         }
@@ -2944,6 +3119,12 @@ fn metadata_as_text(m: &Metadata) -> String {
     add("Authors", m.authors.join("; "));
     add("Comments", m.comment.clone().unwrap_or_default());
     lines.join("\n")
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 /// " (and 2 more)" after the first of several problems.

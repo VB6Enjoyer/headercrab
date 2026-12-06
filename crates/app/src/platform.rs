@@ -112,6 +112,15 @@ pub fn show_in_folder(path: &Path) -> std::io::Result<()> {
     }
 }
 
+/// Opens a web page in the default browser.
+pub fn open_url(url: &str) -> std::io::Result<()> {
+    #[cfg(windows)]
+    let mut command = std::process::Command::new("explorer");
+    #[cfg(not(windows))]
+    let mut command = std::process::Command::new("xdg-open");
+    command.arg(url).spawn().map(|_| ())
+}
+
 /// Fonts that cover Japanese (and other CJK) text, tried in order. egui's
 /// built-in fonts don't, so without one of these such text shows as boxes.
 pub fn cjk_font_candidates() -> Vec<PathBuf> {
