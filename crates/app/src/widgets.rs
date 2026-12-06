@@ -221,6 +221,10 @@ pub fn completing_text(
         );
     let response = &output.text_edit.response.response;
     let entered = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    if entered {
+        // Enter means "save" here; keep the cursor in the box.
+        response.request_focus();
+    }
     (
         response.changed() || output.accepted.is_some(),
         entered && output.accepted.is_none(),

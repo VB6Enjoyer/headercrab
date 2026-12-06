@@ -2319,8 +2319,10 @@ impl HeaderCrabApp {
                 if response.changed() {
                     patch.title = Some(self.editor.title.clone());
                 }
+                // Enter saves, and the cursor stays in the box.
                 if response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                     save = true;
+                    response.request_focus();
                 }
 
                 field_label(ui, "Rating");
@@ -2399,7 +2401,8 @@ impl HeaderCrabApp {
                 ui.add_space(12.0);
                 let selection_dirty = paths.iter().any(|p| self.drafts.contains_key(p));
                 ui.horizontal(|ui| {
-                    save = ui
+                    // `|=`: Enter in a box above may already have asked to save.
+                    save |= ui
                         .add_enabled(!self.drafts.is_empty(), egui::Button::new("Save"))
                         .on_hover_text("Saves every file with changes (Ctrl+S)")
                         .clicked();
