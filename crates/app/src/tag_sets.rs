@@ -1353,21 +1353,29 @@ mod tests {
         assert_eq!(set.color_of("Smug"), None);
     }
 
+    /// A folder in this system's style: `D:\a\b` on Windows, `/a/b` elsewhere.
+    fn folder(parts: &[&str]) -> PathBuf {
+        let root = if cfg!(windows) { r"D:\" } else { "/" };
+        parts
+            .iter()
+            .fold(PathBuf::from(root), |path, part| path.join(part))
+    }
+
     #[test]
     fn picks_the_closest_folder() {
         let mut sets = TagSets::from_storage(None, None);
-        sets.sets.push(anime());
+        let mut anime = anime();
+        anime.folders = vec![folder(&["Pictures", "Fanart"])];
+        sets.sets.push(anime);
         let mut pixiv = TagSet::new("Pixiv");
-        pixiv
-            .folders
-            .push(PathBuf::from(r"D:\Pictures\Fanart\Pixiv"));
+        pixiv.folders.push(folder(&["Pictures", "Fanart", "Pixiv"]));
         sets.sets.push(pixiv);
-        sets.choose_for_folder(Path::new(r"d:\pictures\fanart\pixiv\2026"));
+        sets.choose_for_folder(&folder(&["pictures", "fanart", "pixiv", "2026"]));
         assert_eq!(sets.active().unwrap().name, "Pixiv");
-        sets.choose_for_folder(Path::new(r"D:\Pictures\Fanart\Other"));
+        sets.choose_for_folder(&folder(&["Pictures", "Fanart", "Other"]));
         assert_eq!(sets.active().unwrap().name, "Anime");
         // No set for this folder: keep the one showing.
-        sets.choose_for_folder(Path::new(r"D:\Pictures\Nature"));
+        sets.choose_for_folder(&folder(&["Pictures", "Nature"]));
         assert_eq!(sets.active().unwrap().name, "Anime");
     }
 }
