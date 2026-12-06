@@ -17,6 +17,7 @@ use headercrab_core::{
 use crate::explorer_menu;
 use crate::file_ops;
 use crate::history::{Change, History};
+use crate::icon;
 
 use crate::images::ImageLoader;
 use crate::library::Library;
@@ -178,6 +179,9 @@ pub struct HeaderCrabApp {
     /// Whether Explorer's menu has "Open with HeaderCrab", checked the
     /// first time Settings opens.
     explorer_menu: Option<explorer_menu::Status>,
+    about_open: bool,
+    /// The crab shown in the About box, loaded when first shown.
+    about_icon: Option<TextureHandle>,
 
     status: Option<Status>,
     pending: Option<Pending>,
@@ -260,6 +264,8 @@ impl HeaderCrabApp {
             ),
             rename: None,
             explorer_menu: None,
+            about_open: false,
+            about_icon: None,
             status: None,
             pending: None,
             after_save: None,
@@ -1957,6 +1963,10 @@ impl HeaderCrabApp {
                         ui.separator();
                         self.explorer_menu_setting(ui);
                     }
+                    ui.separator();
+                    if ui.button("About HeaderCrab…").clicked() {
+                        self.about_open = true;
+                    }
                 });
                 let unsaved = self.drafts.len();
                 let label = if unsaved > 0 {
@@ -1997,9 +2007,23 @@ impl HeaderCrabApp {
             }
             ui.label(RichText::new(parts.join("  ·  ")).weak());
 
-            if let Some(status) = &self.status {
-                if status.error || status.at.elapsed() < STATUS_TIMEOUT {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let mut about = false;
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                // The version, in the corner; click it for the About box.
+                let version = egui::Label::new(
+                    RichText::new(concat!("v", env!("CARGO_PKG_VERSION")))
+                        .weak()
+                        .small(),
+                )
+                .sense(Sense::click());
+                about = ui
+                    .add(version)
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text("About HeaderCrab")
+                    .clicked();
+                if let Some(status) = &self.status {
+                    if status.error || status.at.elapsed() < STATUS_TIMEOUT {
+                        ui.add_space(12.0);
                         let color = if status.error {
                             ui.visuals().error_fg_color
                         } else {
@@ -2008,12 +2032,14 @@ impl HeaderCrabApp {
                         let response = ui.label(RichText::new(&status.text).color(color));
                         if status.error {
                             response.on_hover_text("Click to dismiss");
+                        } else {
+                            ui.ctx().request_repaint_after(STATUS_TIMEOUT);
                         }
-                    });
-                    if !status.error {
-                        ui.ctx().request_repaint_after(STATUS_TIMEOUT);
                     }
                 }
+            });
+            if about {
+                self.about_open = true;
             }
         });
         if self.status.as_ref().is_some_and(|s| s.error)
@@ -2549,6 +2575,64 @@ impl HeaderCrabApp {
         }
     }
 
+    /// Version, build date, author and the no-copyright notice.
+    fn about_dialog(&mut self, ctx: &egui::Context) {
+        if !self.about_open {
+            return;
+        }
+        let texture = self
+            .about_icon
+            .get_or_insert_with(|| {
+                let rgba = icon::rgba(64).unwrap_or_else(|| vec![0; 64 * 64 * 4]);
+                let image = egui::ColorImage::from_rgba_unmultiplied([64, 64], &rgba);
+                ctx.load_texture("about_icon", image, TextureOptions::LINEAR)
+            })
+            .clone();
+        let mut close = false;
+        let modal = egui::Modal::new(Id::unique("about")).show(ctx, |ui| {
+            ui.set_width(400.0);
+            ui.horizontal(|ui| {
+                ui.add(egui::Image::new(egui::load::SizedTexture::new(
+                    texture.id(),
+                    Vec2::splat(56.0),
+                )));
+                ui.vertical(|ui| {
+                    ui.label(RichText::new("HeaderCrab").strong().size(20.0));
+                    ui.label(format!(
+                        "Version {}, built {}",
+                        env!("CARGO_PKG_VERSION"),
+                        env!("HEADERCRAB_BUILD_DATE")
+                    ));
+                    ui.label("Made by VB6Enjoyer");
+                });
+            });
+            ui.add_space(8.0);
+            ui.label(
+                "Edits the title, subject, rating, tags, comments and authors of JPG and \
+                 MP4 files, where Windows Explorer reads them, so Explorer can sort and \
+                 search by them.",
+            );
+            ui.hyperlink_to(
+                "github.com/VB6Enjoyer/headercrab",
+                "https://github.com/VB6Enjoyer/headercrab",
+            );
+            ui.separator();
+            ui.label(RichText::new("No copyright").strong());
+            ui.label(
+                "HeaderCrab is free and unencumbered software released into the public \
+                 domain (The Unlicense). Feel free to copy the code, change it, share it \
+                 or sell it, for any purpose, with or without credit. No permission needed.",
+            );
+            ui.add_space(10.0);
+            if ui.button("Close").clicked() {
+                close = true;
+            }
+        });
+        if close || modal.should_close() {
+            self.about_open = false;
+        }
+    }
+
     /// While files are dragged over the window: what dropping them does.
     fn drop_overlay(&self, ctx: &egui::Context) {
         let hovered: Vec<Option<PathBuf>> =
@@ -2713,6 +2797,7 @@ impl eframe::App for HeaderCrabApp {
         }
         self.unsaved_dialog(&ctx);
         self.rename_dialog(&ctx);
+        self.about_dialog(&ctx);
         self.drop_overlay(&ctx);
     }
 

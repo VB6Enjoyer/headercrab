@@ -48,6 +48,8 @@ With several files selected, the editor shows what they have in common. Fields t
 
 Changed files get a dot in the list. **Save** (Ctrl+S) writes them all; **Discard changes** throws away the edits for the selected files. If you close the app or open another folder with unsaved changes, it asks first. Under **Settings** you can put the preview on the other side and keep each file's "Date modified" when saving.
 
+The version shows in the bottom-right corner; click it, or **Settings → About HeaderCrab…**, for the build date and author.
+
 ### Suggestions
 
 As you type a tag, author or subject, matching names already used in the folder (or added by you before) pop up below the box. Use ↓/↑ to pick one and Enter or Tab to add it; Enter without picking adds what you typed. If that's a name you already have spelled differently, such as "Nier Automata" for "NieR:Automata", the spelling you have is used, so the same name doesn't end up spelled two ways. Names a typo away from what you typed are offered too. With the box empty, a **Suggested** row offers the tags and authors you use most, one click each. HeaderCrab remembers the names you add between sessions, so they're offered in other folders too.
@@ -204,3 +206,7 @@ On Linux, HeaderCrab writes the same data Windows writes, in the same places:
 | Authors | XMP `dc:creator`; EXIF `XPAuthor` and `Artist` | `©ART` |
 
 Everything else in the file (other metadata, the image and video data) is copied unchanged. Fragmented MP4s (common for streamed and some screen-recorded video) can't be edited yet; Windows can't edit them either.
+
+## License
+
+HeaderCrab is free and unencumbered software released into the public domain under [The Unlicense](LICENSE). Feel free to copy the code, change it, share it or sell it, for any purpose, with or without credit.

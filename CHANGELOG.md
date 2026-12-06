@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- The version in the desktop app's bottom-right corner, and an About box (click the version, or **Settings → About HeaderCrab…**) with the version, build date, author and a no-copyright notice. HeaderCrab is in the public domain under The Unlicense (`LICENSE`).
 - The crab icon on the desktop app's window and taskbar button and on `headercrab-gui.exe` itself, which also carries its version for Explorer's Properties (`crates/app/build.rs`, `crates/app/src/icon.rs`). The icon is built in with the Windows SDK's resource compiler when it's installed.
 - **Open with HeaderCrab**, with the crab icon, in Explorer's right-click menu for folders, the empty space inside a folder, and JPG and MP4 files (`packaging/windows/headercrab.wxs`, `packaging/windows/headercrab.ico`, `crates/app/src/explorer_menu.rs`): the installer adds it for everyone and removes it on uninstall, and the portable app can add it for your account from **Settings**. Opening a single picture or video, this way or from the command line, opens its folder with that file selected.
 - Dropping in the desktop app: while files or folders are dragged over the window it says what dropping them will open, and several folders (or folders and files) dropped at once open together in one list, each file labelled with its folder (`crates/app/src/scan.rs`).
