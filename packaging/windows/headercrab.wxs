@@ -35,9 +35,12 @@
           <Environment Id="PathEntry" Name="PATH" Value="[INSTALLFOLDER]"
                        Part="last" Action="set" System="yes" />
         </Component>
-        <!-- Keep in step with crates/app/src/explorer_menu.rs. -->
+        <Component Id="MenuIconFile">
+          <File Id="MenuIcon" Source="packaging\windows\headercrab.ico" KeyPath="yes" />
+        </Component>
+        <!-- Keep in step with crates/app/src/explorer_menu.rs. A component
+             can't hold both a file and registry keys, hence the one above. -->
         <Component Id="ExplorerMenu">
-          <File Id="MenuIcon" Source="packaging\windows\headercrab.ico" />
           <RegistryKey Root="HKLM" Key="Software\Classes\Directory\shell\HeaderCrab">
             <RegistryValue Type="string" Value="Open with HeaderCrab" KeyPath="yes" />
             <RegistryValue Name="Icon" Type="string" Value="[#MenuIcon]" />
@@ -89,6 +92,7 @@
     <Feature Id="Main">
       <ComponentRef Id="App" />
       <ComponentRef Id="Cli" />
+      <ComponentRef Id="MenuIconFile" />
       <ComponentRef Id="ExplorerMenu" />
       <ComponentRef Id="Readme" />
     </Feature>
